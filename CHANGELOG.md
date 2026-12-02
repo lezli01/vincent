@@ -9,6 +9,239 @@ Release Please creates release entries from Conventional Commit history. Its
 release pull request is the review point for replacing the mechanical commit
 list with the user-facing context a commit subject cannot carry.
 
+## [0.15.0](https://github.com/lezli01/vincent/compare/v0.14.0...v0.15.0) (2026-12-02)
+
+### Added
+
+- **Ask why a task stopped, with one key.** On a `blocked` or `aborted` task,
+  `Q` (rebindable as `diagnose`) opens a chat on the task's worktree with the
+  default agent and sends the question for you — diagnosis only, no changes —
+  together with what the failure card shows: the step, attempt, reason, exit
+  code, failing command, evidence lines and last status. It asks first,
+  because it starts an agent turn and the task stays locked until the chat
+  closes. Once closed, the failure card shows the opening of the answer under
+  **Diagnosis**; when the task stops again at the same step for the same
+  reason, it shows it under **Stopped here before**, and a new `Q` hands that
+  answer to the new chat to check first. If the daemon refuses the turn, the
+  empty chat is closed again and the status line says why.
+  ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **Search a task's Output and Diff.** `/` searches either tab, `n`/`N` walk
+  the matches and `esc` ends the search; on the Diff every file opens, and
+  with a fan-out lane selected Output searches that lane's output. The Diff
+  can also be read again with `ctrl+r`, is re-read whenever a step finishes,
+  says when it was read, and scrolls a line at a time with `alt+↑`/`alt+↓`.
+  A chat's diff gains the same `/` search and `ctrl+r`.
+  ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **Copy references, diffs and output with `ctrl+y`.** The copy picker now
+  offers a task's id, branch, worktree path and pull request on the board and
+  in the workspace, an issue's id, title, source reference and URL, an
+  attempt's whole output as plain text, and the selected hunk or a file's
+  whole diff, in a task and in a chat. The pull requests board copies a
+  pull request's URL, reference, head branch or title. A pull request's URL
+  comes from the daemon's record, so it is right on GitHub Enterprise.
+  ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **Step to the next or previous task or issue from inside one.** `alt+.` and
+  `alt+,` (rebindable as `next_item` and `prev_item`) walk the board's order,
+  filters and sort included, and stay on the tab you were on.
+  ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **Sort the boards.** `z` cycles the order of the task board (by state,
+  recently updated, least recently updated, title), the issues board (the
+  daemon's order, recently updated, priority, title) and the archived tasks.
+  An order other than the default is named on screen.
+  ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **A screens menu.** `` ` `` (rebindable as `go_to`) lists every screen on a
+  letter — `t` tasks, `i` issues, `p` projects, `d` daemon, `s` settings and
+  so on — and the letter goes there.
+  ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **A command palette that finds things.** Once you type, the palette also
+  lists the selected project's tasks, chats and issues by number and title,
+  and running one opens it. When no row contains the query, words match in any
+  order, by their start, with one typo, or by their letters in order. The
+  palette can also reopen the full-auto notice from the first run.
+  ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **A key-bindings screen in Settings.** It lists every rebindable operation
+  with the key in force and, for a changed one, its default. `enter` binds
+  the next key you press; a clash is named before anything is saved, and a
+  free key works at once. `backspace` resets one operation and `u` takes the
+  last change back. The `operation=key` text row is still there on `t`. The
+  palette and the screens menu open it too.
+  ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **Restart the daemon from the TUI, or through its service.** `r` on the
+  daemon screen asks, stops the daemon gracefully and starts a new one;
+  running steps are interrupted and re-run. The new `vincent service restart`
+  has launchd, systemd or the Windows Scheduled Task do the restart, so the
+  daemon stays under the service — a `vincent daemon stop` and a start leaves
+  it running outside — and exits 1 when no service is installed. The TUI uses
+  the same path for a daemon running as a service.
+  ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **A quieter, searchable daemon log.** The daemon screen's log hides the
+  successful `http request` lines, mostly the TUI's own polling, counts them
+  and shows them on `h`; failed requests stay. `/` narrows the log.
+  ([#1169](https://github.com/lezli01/vincent/pull/1169))
+- **A direct key into a chat's conversation.** `alt+o` (rebindable as
+  `conversation`) moves the keyboard from the composer into the conversation
+  and back, without a search first. The search line and the shell prompt are
+  now ordinary editable fields, and `↑`/`↓` in the shell prompt recall the
+  commands the chat already ran.
+  ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **Retry a failed chat turn with `alt+l`.** The failed turn now says what its
+  reason means and what to do first, such as waiting out a usage limit or
+  logging the agent in, and `alt+l` sends its prompt again.
+  ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **Undo in Settings and the workflow editor.** After a change Settings says
+  what the value was, and `u` puts it back. In the workflow editor `u` takes
+  back the last value, add or move; a remove stays final, and its confirmation
+  says so.
+  ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **Pick a trigger's source when creating it.** The TUI's create prompt offers
+  a command, issues, a schedule, GitHub pull requests or HTTP, and
+  `POST /v1/triggers` takes the same choice as `source_type` (`command` when
+  absent). Every starter is still written disabled.
+  ([#1169](https://github.com/lezli01/vincent/pull/1169))
+- **Issue sync health on the issues board.** The search box's edge names the
+  issue source and when it last synced, or in red why the import is not
+  working, and any write-back that failed, conflicted or is pending. `S` now
+  reports how the sync ended.
+  ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+
+### Changed
+
+- **Some default chat keys moved, because they are dead keys on a stock macOS
+  terminal.** The next and previous chat are now `alt+.` and `alt+,` (were
+  `alt+n` and `alt+shift+n`), and export is `alt+w` (was `alt+e`). A
+  `tui.keys` entry that names one of these operations keeps its key, and the
+  old keys can be bound back.
+  ([#1217](https://github.com/lezli01/vincent/pull/1217))
+- **In a chat's diff, `ctrl+r` reads the diff again, not `r`.** It is the key
+  the task's Diff tab uses, and `r` now does nothing there.
+  ([#1217](https://github.com/lezli01/vincent/pull/1217))
+- **More actions ask first, and every question answers the same way.** Skip,
+  reject, rejecting a hunk in a chat's diff, and clearing a chat's queue
+  (`alt+c`) now ask. Every y/n question takes `y` to confirm and `n` or `esc`
+  to decline; any other key leaves it up. Removing a step in the workflow
+  editor no longer accepts `enter`.
+  ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **One status line.** Results, errors and explanations from every screen now
+  appear in one place, at the start of the footer, instead of on a note line
+  per screen. An explanation goes with your next key; a result stays until
+  something replaces it, and one too long for the footer takes a row above it.
+  ([#1217](https://github.com/lezli01/vincent/pull/1217))
+- **The footer leads with what the selected item needs next**: answering for a
+  task with a question, approve and reject at a gate, retry and repair when
+  blocked, follow up and archive when finished. Popups show their own keys
+  there instead of global ones that do not work under them.
+  ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **The failure card says what failed.** It names the command or check that
+  failed and its exit code, says when the command printed nothing, and picks
+  its evidence — lines naming a failure first, then stderr, then the tail, up
+  to twelve lines — instead of quoting the last five. The step's status is
+  labelled as the last one before the failure, the workspace's other tabs
+  carry a short form, and the evidence stays on screen at 80x24.
+  ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **Waiting and finished tasks lead to their next step.** From 130 columns
+  wide, a task at a gate or with a question pins the instructions or the
+  question and its keys under whichever tab is open. A finished task lists
+  follow up, open a pull request, archive and chat beside its result.
+  ([#1169](https://github.com/lezli01/vincent/pull/1169))
+- **Filters match what the cards print.** The task board's `/` also matches
+  the workflow, step, branch, pull request number and agent; the issues
+  board's also matches the priority, author and source reference (`MOB-7`,
+  `octo/web#142`), and issue cards show their priority. Task list rows in
+  `GET /v1/tasks` gain `agents`, every distinct agent the task's attempts ran
+  on.
+  ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **What looks clickable is.** Picker and palette rows, Settings, the new-task
+  form with its `[ create task ]`, and group headers take a click; a second
+  click on a selected task card opens it. In a chat's rewind, fork and
+  compare lists a click only selects, and `enter` acts.
+  ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **Plain words instead of daemon vocabulary.** States and reasons are worded
+  on screen, and help text no longer cites internal task numbers or spec
+  sections.
+  ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **Empty screens say why they are empty and which key changes that.** With no
+  project registered, `@` opens the add-project form, and saving the first
+  project names the next key. Value pickers filter as you type.
+  ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **The TUI says what is off screen.** A column taller than the screen counts
+  the cards above and below, a chat scrolled away from its live end names the
+  key that follows it again, and `L` is hinted only on a fan-out.
+  ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **A key that cannot act says why.** An action the task does not offer
+  answers, for example, `retry: not available while running` instead of doing
+  nothing. On a macOS terminal that types a character for Option instead of
+  sending `alt`, the TUI says once per run which terminal setting to change.
+  ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **This repository's own workflows are fixed where recent runs blocked.**
+  `prepare-release` runs
+  its dry run before the changelogs are written and says why a step failed,
+  the handoff train can conclude that a red check is not its branch's fault,
+  and the issue-resolving workflows give implementation more time and no
+  longer hold a unit to documentation tests it cannot satisfy.
+  ([#1050](https://github.com/lezli01/vincent/pull/1050))
+- **Go module dependencies updated**, among them Bubble Tea 2.2.0, the MCP Go
+  SDK 1.9.0 and the SQLite driver 1.64.0.
+  ([#1221](https://github.com/lezli01/vincent/pull/1221))
+
+### Fixed
+
+- **A claude usage limit is recognized again.** claude 2.1.329 words a spent
+  quota as "You've hit your 5-hour limit", which vincent did not know, so the
+  stop was recorded as `nonzero_exit` and used up the step's retries. vincent
+  now reads the error code and reset time claude reports with the result, and
+  falls back to the new wording.
+  ([#1050](https://github.com/lezli01/vincent/pull/1050))
+- **Typed text is no longer lost without a question.** Quitting or switching
+  screens with a draft in the new-task or project form, or in a task's answer,
+  repair, follow-up, pull request or comment form, asks first, and `esc` no
+  longer throws away what you typed in the repair, follow-up, pull request and
+  new-chat forms.
+  ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **A second `ctrl+s` no longer submits a form twice.** The new-task, project,
+  repair, follow-up and new-chat forms ignore it while the first request is in
+  flight. In the pull request, repair and follow-up forms `ctrl+s` now always
+  submits, from inside a text field too.
+  ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **An ended chat no longer takes text it cannot send.** Its composer is
+  replaced by a line naming what still works, the composer's keys are no
+  longer offered there, and text coming back from `$EDITOR` after the chat
+  ended goes to the clipboard.
+  ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **The cursor stays on its item.** After a reload, a filter or an action, the
+  task, issue and pull request lists no longer leave the cursor on a different
+  item, where the next key would have acted on it. A confirmation acts on the
+  task it asked about.
+  ([#1169](https://github.com/lezli01/vincent/pull/1169))
+- **The workflow editor writes a value once.** Choosing a value for an enum
+  row opens a picker, instead of writing every value passed on the way to the
+  file.
+  ([#1169](https://github.com/lezli01/vincent/pull/1169))
+- **`R`, `F` and `E` work from the board**, where repair, follow up and
+  edit-and-retry did nothing.
+  ([#1169](https://github.com/lezli01/vincent/pull/1169))
+- **A fan-out's card says when one of its lanes needs you**, where it used to
+  show only how many lanes were done.
+  ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **Selected tasks are always visible as selected.** A marked lane shows its
+  tick, and a folded group says how many of its tasks are selected.
+  ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **The pull requests screen answers its keys and the mouse.** `enter` on an
+  unclaimed pull request says which keys create or link a task, the wheel
+  walks the column under the pointer, clicks work in the narrow layout, and
+  the wide layout stays up under a picker.
+  ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **A new issue opens with its title taking text**, and `tab` or `↓` moves on
+  to the next row. Typing used to be ignored until you pressed `enter`.
+  ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **Hints no longer offer keys that do something else.** `! next attention` is
+  hidden where `!` would be typed, and while a task has a pending question
+  `enter` is shown as what it does there, answering.
+  ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **A chat is read again when the TUI's event stream first connects.**
+  ([#1169](https://github.com/lezli01/vincent/pull/1169))
+- **The hand-off form marks inherited branches in its wide layout too.**
+  ([#1217](https://github.com/lezli01/vincent/pull/1217))
+
 ## [0.14.0](https://github.com/lezli01/vincent/compare/v0.13.0...v0.14.0) (2026-11-22)
 
 ### Added
