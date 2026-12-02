@@ -8,6 +8,46 @@ permalink: /changelog.html
 
 This is the human-readable vincent release history. The generated [canonical CHANGELOG](https://github.com/lezli01/vincent/blob/master/CHANGELOG.md) remains the source used by release automation, while this page removes duplicate commit subjects and keeps the product impact clear.
 
+## 0.15.0 — A TUI that says what is happening and what to do next
+
+Released 2026-12-02.
+
+### Added
+
+- **Ask why a task stopped with one key.** `Q` on a blocked or aborted task asks an agent for a diagnosis, with the failure's details already in the question. The answer stays on the task's failure card, and is there again if the task stops the same way. ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **Search a task's output and diff** with `/`, and a chat's diff too. ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **Copy more with `ctrl+y`**: a task's id, branch, worktree path or pull request, an issue's reference or URL, a diff hunk, or an attempt's whole output. ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **Get around faster.** `` ` `` opens a menu of every screen, the command palette finds tasks, chats and issues and forgives typos, and `alt+.`/`alt+,` step to the next or previous task or issue without going back to the board. ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **Sort the boards** with `z`: by last update, title or, for issues, priority. ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **Rebind keys by pressing them.** A key-bindings screen in Settings lists every rebindable operation, names a clash before saving, and can reset or undo a change. ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **Restart the daemon** with `r` on the daemon screen, or with `vincent service restart` when it runs as a service. The screen's log now hides routine requests and can be searched. ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **Retry a failed chat turn** with `alt+l`, after reading what went wrong in plain words. ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **Move straight into a chat's conversation** with `alt+o`, and recall earlier shell commands with `↑` in the shell prompt. ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **Undo a change** in Settings or the workflow editor with `u`. ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **Pick a trigger's source when you create it**: a command, issues, a schedule, GitHub pull requests or HTTP. ([#1169](https://github.com/lezli01/vincent/pull/1169))
+- **See whether issue sync is working.** The issues board shows when GitHub or Jira issues last arrived, or why they are not arriving. ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+
+### Changed
+
+- **New default keys for a few chat actions.** Next and previous chat are `alt+.` and `alt+,` (were `alt+n` and `alt+shift+n`), and export is `alt+w` (was `alt+e`), because the old keys do not work on a stock macOS terminal. Keys you set yourself are kept. In a chat's diff, reload is now `ctrl+r` instead of `r`. ([#1217](https://github.com/lezli01/vincent/pull/1217))
+- **Failure cards you can act on.** A stopped task shows the command that failed, its exit code and the lines that matter, not just the last few. ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **The next step comes first.** The footer leads with what the selected task needs, on a wide terminal a waiting task shows its question or instructions on every tab, and finished tasks list what you can do with them. ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **Fewer accidents.** Skip, reject, rejecting a hunk and clearing a chat's queue now ask first, and every yes/no question answers to the same keys. ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **Clearer messages.** Results and errors appear in one status line, a key that cannot act says why, empty screens name the key that helps, and states and reasons are in plain words. ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **Filters match what the cards show**, including a task's workflow, branch and agent, and an issue's priority, author and source reference. ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **More of the TUI works with the mouse**: pickers, the palette, Settings, the new-task form and the boards. ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **Go module dependencies updated.** ([#1221](https://github.com/lezli01/vincent/pull/1221))
+
+### Fixed
+
+- **Claude's usage limit is recognized again**, so a spent quota no longer uses up a step's retries as an ordinary failure. ([#1050](https://github.com/lezli01/vincent/pull/1050))
+- **Drafts are no longer dropped silently.** Leaving a form you have typed in asks first or keeps your text, and an ended chat no longer accepts a message it cannot send. ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **Pressing `ctrl+s` twice no longer creates things twice.** ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **The cursor stays on the item you selected** when a list reloads, so the next key cannot act on a different one. ([#1169](https://github.com/lezli01/vincent/pull/1169))
+- **Repair, follow up and edit-and-retry work from the board.** ([#1169](https://github.com/lezli01/vincent/pull/1169))
+- **A fan-out's card says when one of its lanes needs you**, and tasks selected inside a folded group are counted on it. ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+- **The pull requests screen responds to `enter`, the wheel and clicks.** ([#1169](https://github.com/lezli01/vincent/pull/1169), [#1217](https://github.com/lezli01/vincent/pull/1217))
+
 ## 0.14.0 — Chats you can rewind, fork, compare and review, in a redesigned TUI
 
 Released 2026-11-22.
