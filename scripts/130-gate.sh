@@ -677,7 +677,7 @@ if run_scenario 8; then
   wait_for 30 "the sweep to ask after #7" asked 7
   wait_for 30 "the sweep to ask after #8" asked 8
   for id in "$seven" "$eight"; do
-    field_is "$id" '"\(.state)/\(.source.status // "")/\(.source.note)"' open//null \
+    field_is "$id" '[.state, .source.status, .source.note] | @json' '["open",null,null]' \
       || fail "issue $id after the sweep: $(issue_field "$id" '{state, source}')"
   done
   imported_count_is "$pid" 520 || fail "the import lists $(imported "$pid" | jq length) issues, want 520"

@@ -519,9 +519,9 @@ if run_scenario 7; then
   sync_now > /dev/null
   wait_for 30 "VIN-1 to be followed to OPS-7" \
     field_is "$one" '"\(.source.repo)/\(.source.number)/\(.source.url | sub("^.*/browse/"; ""))"' OPS/7/OPS-7
-  field_is "$one" '"\(.state)/\(.source.status // "")/\(.source.note)"' open//null \
+  field_is "$one" '[.state, .source.status, .source.note] | @json' '["open",null,null]' \
     || fail "the moved issue is $(issue_field "$one" '{state, source}')"
-  field_is "$two" '"\(.state)/\(.source.status // "")/\(.source.note)"' open//null \
+  field_is "$two" '[.state, .source.status, .source.note] | @json' '["open",null,null]' \
     || fail "the deleted issue is $(issue_field "$two" '{state, source}')"
   imported_count_is 2 || fail "the import lists $(imported | jq length) issues, want 2"
   out="$(api_raw POST "/issues/$two/refresh" '{}')"
