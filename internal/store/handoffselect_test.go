@@ -158,12 +158,17 @@ func TestListHandoffsFilters(t *testing.T) {
 	}
 }
 
-// TestGrantJSON: the vocabulary is closed, and a grant is stored
-// deduplicated in the vocabulary's order.
+// TestGrantJSON: the vocabulary is closed, a grant is stored deduplicated
+// in the vocabulary's order, and a retired issue capability (task 172
+// decision 16) is dropped and reported by DeprecatedGrants.
 func TestGrantJSON(t *testing.T) {
-	got, err := GrantJSON([]string{"pull.merge", "issue.comment", "pull.merge"})
-	if err != nil || got != `["issue.comment","pull.merge"]` {
+	in := []string{"pull.merge", "issue.comment", "pull.create", "pull.merge", "issue.close", "issue.comment"}
+	got, err := GrantJSON(in)
+	if err != nil || got != `["pull.create","pull.merge"]` {
 		t.Errorf("GrantJSON = %q, %v", got, err)
+	}
+	if old := DeprecatedGrants(in); !slices.Equal(old, []string{"issue.comment", "issue.close"}) {
+		t.Errorf("DeprecatedGrants = %v", old)
 	}
 	if got, err := GrantJSON(nil); err != nil || got != `[]` {
 		t.Errorf("empty grant = %q, %v", got, err)

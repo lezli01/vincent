@@ -649,7 +649,10 @@ func parseCronOK(expr string, add addFunc) bool {
 var githubEvents = map[string][]string{
 	SourceGitHubIssues: {"opened", "closed", "reopened", "labeled", "unlabeled", "assigned"},
 	SourceGitHubPRs:    {"opened", "ready_for_review", "review_requested", "closed", "merged"},
-	SourceIssues:       {"opened", "closed", "reopened", "labeled", "unlabeled", ActionLaneChanged, ActionHandoffChanged},
+	SourceIssues: {
+		"opened", "closed", "reopened", "labeled", "unlabeled",
+		ActionLaneChanged, ActionHandoffChanged, ActionUpstreamChanged,
+	},
 }
 
 // ActionLaneChanged is the `type: issues` action for an issue's board lane
@@ -660,6 +663,12 @@ const (
 	// ActionHandoffChanged is the `type: issues` action for a handoff item's
 	// outcome moving (task 137.9), mapped from handoff.item_changed.
 	ActionHandoffChanged = "handoff_changed"
+	// ActionUpstreamChanged is the `type: issues` action for an imported
+	// issue closed, reopened or edited on its tracker (task 172 decision 9),
+	// mapped from issue.upstream_changed. It changes nothing locally — it is
+	// the note the poll raises — and always arrives `by: sync`, so it is
+	// untrusted like every outsider's change.
+	ActionUpstreamChanged = "upstream_changed"
 )
 
 // optInEvents are the events a source synthesizes only for a trigger whose
@@ -667,7 +676,7 @@ const (
 // matches defaultEvents, which leaves them out — so arming no trigger that
 // loaded before lane_changed existed changes what it fires on.
 var optInEvents = map[string]map[string]bool{
-	SourceIssues: {ActionLaneChanged: true, ActionHandoffChanged: true},
+	SourceIssues: {ActionLaneChanged: true, ActionHandoffChanged: true, ActionUpstreamChanged: true},
 }
 
 // defaultEvents are the events a trigger with no match.action can match.
@@ -981,7 +990,10 @@ func validateStartHandoff(a Action, add addFunc, refuse refuseFunc, checkTemplat
 		}
 	}
 	for _, g := range a.Grant {
-		if !slices.Contains(store.Capabilities, store.Capability(strings.TrimSpace(g))) {
+		// A retired issue capability (task 172 decision 16) is accepted and
+		// ignored for one release: the handoff it starts drops it.
+		c := store.Capability(strings.TrimSpace(g))
+		if !slices.Contains(store.Capabilities, c) && !slices.Contains(store.RetiredCapabilities, c) {
 			add("action.grant", "%q is not a grant capability (%s)", g, strings.Join(capabilityNames(), ", "))
 		}
 	}

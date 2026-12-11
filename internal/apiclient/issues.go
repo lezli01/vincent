@@ -20,15 +20,23 @@ const (
 	// IssueReasonChanged is a PATCH whose version is stale; IssueConflict
 	// returns the current issue it carries.
 	IssueReasonChanged = "issue_changed"
-	// IssueReasonMirrored is a PATCH of an imported issue's title, body or
-	// labels, which mirror the remote, and of a comment on an issue with a
-	// live remote, whose thread does (task 130 decision 24, 130.16).
-	IssueReasonMirrored = "issue_mirrored"
-	// IssueReasonForgeWrite is an agent's close or reopen of an issue whose
-	// state writes back to GitHub (task 130.10): only a human's act writes
-	// to a forge. A client whose environment marks it as a step or a chat
-	// agent gets it too.
+	// IssueReasonForgeWrite is an agent's pull-request write without a
+	// grant (task 137.7): only a human's act, or a handoff a human granted,
+	// writes to a forge. A client whose environment marks it as a step or a
+	// chat agent gets it too. No issue write reaches a forge (task 172).
 	IssueReasonForgeWrite = "forge_write_needs_human"
+	// IssueReasonNotImported is a re-pull of a local issue, or one a rebind
+	// left unbound (task 172 decision 14).
+	IssueReasonNotImported = "issue_not_imported"
+	// IssueReasonSourceUnavailable is a re-pull whose provider is switched
+	// off or not wired; details.why carries disabled or no_client.
+	IssueReasonSourceUnavailable = "source_unavailable"
+	// IssueReasonUpstreamUnreadable is a re-pull of an issue its tracker no
+	// longer lets the daemon read; details.why carries the reason.
+	IssueReasonUpstreamUnreadable = "upstream_unreadable"
+	// IssueReasonUpstreamFailed is a re-pull whose read failed otherwise —
+	// rate limited, unreachable; details.why carries the reason.
+	IssueReasonUpstreamFailed = "upstream_failed"
 	// IssueReasonWorkRunning is a ready or unready while one of the issue's
 	// root tasks has not settled (task 137 decision 13).
 	IssueReasonWorkRunning = "issue_work_running"
@@ -43,29 +51,42 @@ const (
 	IssueReasonInHandoff = "issue_in_handoff"
 )
 
-// IssueSync is an imported issue's state write-back (task 130.10). State
-// is synced, pending, failed or conflict; Reason says why it is not synced
-// (disabled, rate_limited, no_write_scope, moved, gone, and Jira's
-// no_transition, ambiguous_transition, transition_needs_fields, …).
-type IssueSync struct {
-	State        string     `json:"state"`
-	Reason       string     `json:"reason,omitempty"`
-	LastSyncedAt *time.Time `json:"last_synced_at,omitempty"`
+// IssueUpstreamNote is an imported issue's upstream note (task 172
+// decisions 2, 6, 8): what moved upstream since the note was last cleared.
+// It changes nothing about the issue.
+type IssueUpstreamNote struct {
+	// State is "closed" (closed upstream), "open" (reopened upstream), or
+	// empty when the state did not move.
+	State string `json:"state,omitempty"`
+	// Status is the tracker's own words for a close ("Done · Won't Do",
+	// "not_planned"); empty when it gave none.
+	Status string `json:"status,omitempty"`
+	// Changed is whether the title, body or labels moved upstream since the
+	// import or the last re-pull.
+	Changed bool       `json:"changed"`
+	At      *time.Time `json:"at,omitempty"`
 }
 
-// IssueSource is where an imported issue came from.
+// IssueSource is where an imported issue came from. It carries no
+// authority over the issue (task 172 decision 1).
 type IssueSource struct {
-	Provider    string `json:"provider"`
-	Repo        string `json:"repo"`
-	Number      int    `json:"number,omitempty"`
-	URL         string `json:"url,omitempty"`
-	RemoteState string `json:"remote_state,omitempty"`
-	// LastSyncedAt is when the importer last wrote the issue from the
-	// remote (task 130.8); nil when it never has.
+	Provider string `json:"provider"`
+	Repo     string `json:"repo"`
+	Number   int    `json:"number,omitempty"`
+	URL      string `json:"url,omitempty"`
+	// RemoteState is the state the poll last saw upstream, open or closed,
+	// and RemoteStatus the tracker's words for it when it gave any.
+	RemoteState  string `json:"remote_state,omitempty"`
+	RemoteStatus string `json:"remote_status,omitempty"`
+	// LastSyncedAt is when the poll last looked at the issue upstream;
+	// nil when it never has.
 	LastSyncedAt *time.Time `json:"last_synced_at,omitempty"`
-	// Status is "moved" or "missing" when the last sweep could no longer
-	// find the remote where it was; empty while it is live.
+	// Status is "unbound" when a rebind left the remote outside the
+	// project's binding (task 172 decision 14): no longer watched, and not
+	// re-pullable. Empty while it is live.
 	Status string `json:"status,omitempty"`
+	// Note is the upstream note; nil while none is raised.
+	Note *IssueUpstreamNote `json:"note"`
 	// Key, Ref, ShortRef and ProviderName are rendered by the daemon (task
 	// 142.8); print them rather than building a reference from Repo and
 	// Number. Ref is the full reference (`owner/repo#142`, `PROJ-12`),
@@ -112,12 +133,11 @@ type Issue struct {
 	CreatedByTaskID *int64       `json:"created_by_task_id,omitempty"`
 	Labels          []string     `json:"labels"`
 	Source          *IssueSource `json:"source"`
-	Sync            *IssueSync   `json:"sync,omitempty"`
 	Active          bool         `json:"active"`
 	TaskCount       int          `json:"task_count"`
 	// Lane is the board lane — open, in_progress, hand_off or done (task
 	// 134 decision 2); Attention is whether a root task is waiting on a
-	// person (decision 3).
+	// person (decision 3) or an upstream note is raised (task 172).
 	Lane      string `json:"lane"`
 	Attention bool   `json:"attention"`
 	// MainWorktree is the issue's main branch and the main task occupying
@@ -144,11 +164,6 @@ type Issue struct {
 	AvailableActions []string   `json:"available_actions,omitempty"`
 	Tasks            IssueTasks `json:"tasks"`
 	Editable         []string   `json:"editable,omitempty"`
-	// Commentable is whether AddIssueComment is taken: false while the
-	// issue's GitHub remote is live, true for a local issue and one whose
-	// remote moved or went missing (task 130 decision 24.3). A list row
-	// leaves it false.
-	Commentable bool `json:"commentable,omitempty"`
 	// Prefill is what CreateTaskRequest.IssueID would fill in under the
 	// workflow GetIssue named (task 130.7); nil when it named none. The
 	// daemon computes it with the function the create runs.
@@ -412,6 +427,30 @@ func (c *Client) ReopenIssue(ctx context.Context, id int64) (Issue, error) {
 	return out, nil
 }
 
+// RefreshIssue re-pulls an imported issue from its tracker (task 172
+// decision 10): its title, body and labels are replaced with upstream's,
+// unseen upstream comments appended, its note cleared; its state is never
+// touched. It overwrites local edits, so an interactive client confirms
+// first. A 409 carries details.reason issue_not_imported,
+// source_unavailable, upstream_unreadable or upstream_failed.
+func (c *Client) RefreshIssue(ctx context.Context, id int64) (Issue, error) {
+	var out Issue
+	if err := c.post(ctx, fmt.Sprintf("/v1/issues/%d/refresh", id), struct{}{}, &out); err != nil {
+		return Issue{}, err
+	}
+	return out, nil
+}
+
+// DismissIssueUpstreamNote clears an imported issue's upstream note (task
+// 172 decision 8) and changes nothing else.
+func (c *Client) DismissIssueUpstreamNote(ctx context.Context, id int64) (Issue, error) {
+	var out Issue
+	if err := c.post(ctx, fmt.Sprintf("/v1/issues/%d/upstream/dismiss", id), struct{}{}, &out); err != nil {
+		return Issue{}, err
+	}
+	return out, nil
+}
+
 // MarkIssueReady marks the issue's latest finished work ready to hand off
 // (task 137 decision 13), moving it to the hand_off lane. A 409 carries
 // details.reason issue_work_running, issue_no_finished_work or
@@ -509,12 +548,6 @@ type IssueSyncStatus struct {
 	Reason           string     `json:"reason,omitempty"`
 	ImportComplete   bool       `json:"import_complete"`
 	RateLimitedUntil *time.Time `json:"rate_limited_until,omitempty"`
-	// WritesPending, WritesFailed and WritesConflict count imported issues
-	// whose newest state write-back is waiting, gave up, or found the
-	// remote changed first (task 130.10).
-	WritesPending  int `json:"writes_pending"`
-	WritesFailed   int `json:"writes_failed"`
-	WritesConflict int `json:"writes_conflict"`
 }
 
 // IssueSyncStatus reads a project's issue import status. It never starts a

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 	"testing"
 
@@ -44,9 +43,6 @@ func TestIssueCommentsOnALocalIssue(t *testing.T) {
 	t.Parallel()
 	h := newIssueHarness(t)
 	iss := h.create(t, map[string]any{"title": "local"})
-	if !iss.Commentable {
-		t.Error("a local issue says it is not commentable")
-	}
 	path := fmt.Sprintf("/v1/issues/%d/comments", iss.ID)
 	if got := h.comments(t, iss.ID); len(got) != 0 {
 		t.Fatalf("a new issue's thread = %+v", got)
@@ -97,56 +93,22 @@ func TestIssueCommentsOnALocalIssue(t *testing.T) {
 	}
 }
 
-// TestIssueCommentOnAMirroredIssueIsRefused: a live remote's thread is
-// GitHub's, so a human's comment is the 409 a title edit gets, and a marked
-// agent's that is no granted handoff's is forge_write_needs_human (task
-// 137.7), each writing nothing and queueing nothing for GitHub. A moved or
-// missing remote gives the thread back (decision 24.3).
-func TestIssueCommentOnAMirroredIssueIsRefused(t *testing.T) {
+// TestIssueCommentOnAnImportedIssueIsLocal: an imported issue's thread is
+// vincent's own (task 172 decision 1): a human's and a marked agent's
+// comment are stored like a local issue's, and copied upstream comments sit
+// beside them read-only.
+func TestIssueCommentOnAnImportedIssueIsLocal(t *testing.T) {
 	t.Parallel()
 	h := newIssueHarness(t)
 	iss := h.imported(t, "I_1", 1)
 	path := fmt.Sprintf("/v1/issues/%d/comments", iss.ID)
-	if got := h.must(t, http.StatusOK, http.MethodGet, fmt.Sprintf("/v1/issues/%d", iss.ID), nil); got.Commentable {
-		t.Error("a live remote's issue says it is commentable")
-	}
-	mark := h.maxEvent(t)
-	for _, tc := range []struct {
-		hdr  []string
-		want string
-	}{
-		{nil, issueReasonMirrored},
-		{[]string{headerTaskMarker, "12"}, issueReasonForgeWrite},
-		{[]string{headerChatMarker, "3"}, issueReasonForgeWrite},
-	} {
-		resp, out := h.do(t, http.MethodPost, path, map[string]any{"body": "hi"}, tc.hdr...)
-		if d := conflict(t, resp, out); detailString(t, d, "reason") != tc.want {
-			t.Errorf("comment with %v = %s, want %s", tc.hdr, out, tc.want)
+	for _, hdr := range [][]string{nil, {headerTaskMarker, "12"}, {headerChatMarker, "3"}} {
+		resp, out := h.do(t, http.MethodPost, path, map[string]any{"body": "hi"}, hdr...)
+		if c := decodeComment(t, resp, out, http.StatusCreated); c.Remote {
+			t.Errorf("a local comment with %v is marked remote: %+v", hdr, c)
 		}
 	}
-	if evs := h.issueEvents(t, mark); len(evs) != 0 {
-		t.Errorf("a refused comment emitted %v", eventTypes(evs))
-	}
-	if n := h.pendingWrites(t); n != 0 {
-		t.Errorf("a refused comment queued %d GitHub writes", n)
-	}
-	if got := h.comments(t, iss.ID); len(got) != 0 {
-		t.Errorf("thread = %+v", got)
-	}
-
-	for i, status := range []string{store.RemoteStatusMoved, store.RemoteStatusMissing} {
-		key := fmt.Sprintf("I_%d", i+2)
-		gone := h.imported(t, key, i+2)
-		if err := h.st.SetIssueRemoteStatus(t.Context(), h.pid, "github", key, status, ""); err != nil {
-			t.Fatal(err)
-		}
-		if got := h.must(t, http.StatusOK, http.MethodGet, fmt.Sprintf("/v1/issues/%d", gone.ID), nil); !got.Commentable || slices.Contains(got.Editable, "body") {
-			t.Errorf("a %s remote's issue: commentable %v, editable %v; want a local thread and a mirrored body", status, got.Commentable, got.Editable)
-		}
-		resp, out := h.do(t, http.MethodPost, fmt.Sprintf("/v1/issues/%d/comments", gone.ID), map[string]any{"body": "still here"})
-		decodeComment(t, resp, out, http.StatusCreated)
-	}
-	if n := h.pendingWrites(t); n != 0 {
-		t.Errorf("a local comment queued %d GitHub writes", n)
+	if got := h.comments(t, iss.ID); len(got) != 3 {
+		t.Errorf("thread = %+v, want three local comments", got)
 	}
 }

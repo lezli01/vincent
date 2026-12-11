@@ -4,9 +4,10 @@
 # A handoff workflow (`role: handoff`): it never runs as an ordinary task.
 # A handoff claims the issues whose main task delivered a `change` and runs
 # this once over all of them. docs/examples/triggers/merge-train.yaml starts
-# it from a schedule, shipped unarmed: arming it, with `pull.create`,
-# `pull.merge` and `issue.close` in its `grant:`, is the consent to push,
-# open, merge and close without asking again.
+# it from a schedule, shipped unarmed: arming it, with `pull.create` and
+# `pull.merge` in its `grant:`, is the consent to push, open, merge and
+# close without asking again. The close is vincent's own and needs no grant
+# (task 172); the pull request's `Closes #N` closes the GitHub issue.
 #
 #   vincent workflow init merge-train --from merge-train
 #

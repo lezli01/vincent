@@ -61,11 +61,20 @@ func TestIssueSyncOverTheWire(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UpsertRemoteIssue: %v", err)
 	}
-	if err := st.SetIssueRemoteStatus(ctx, pid, "github", "I_5", store.RemoteStatusMoved, "o/elsewhere#1"); err != nil {
-		t.Fatalf("SetIssueRemoteStatus: %v", err)
+	if iss, err := c.GetIssue(ctx, imported.ID, ""); err != nil || iss.Source == nil || iss.Source.LastSyncedAt == nil || iss.Source.Status != "" {
+		t.Errorf("live issue source = %+v, %v", iss.Source, err)
+	}
+	// Unbinding the project leaves the remote unbound (task 172).
+	p, err := st.GetProject(ctx, pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.IssueSource = store.IssueSource{Provider: store.IssueProviderNone}
+	if err := st.UpdateProjectRebind(ctx, p, &store.Rebind{OldProvider: store.IssueProviderGitHub}); err != nil {
+		t.Fatalf("UpdateProjectRebind: %v", err)
 	}
 	iss, err := c.GetIssue(ctx, imported.ID, "")
-	if err != nil || iss.Source == nil || iss.Source.LastSyncedAt == nil || iss.Source.Status != "moved" {
-		t.Errorf("imported issue source = %+v, %v", iss.Source, err)
+	if err != nil || iss.Source == nil || iss.Source.Status != "unbound" {
+		t.Errorf("unbound issue source = %+v, %v", iss.Source, err)
 	}
 }

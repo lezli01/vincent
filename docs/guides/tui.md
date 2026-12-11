@@ -2117,8 +2117,8 @@ new one arrives.
 For a project with an issue source, the search box's edge leads with its
 health: where issues come from and when they last arrived — `⇅ octo/web ·
 synced 5m ago` — or, in red, why the import is not working (`the credential
-was rejected`, `rate limited until 14:20`), and any write-back that failed,
-conflicted or is still pending.
+was rejected`, `rate limited until 14:20`). Nothing is ever written back to
+the tracker, so there is no write-back to report.
 A source switched off on purpose — its provider's `enabled: false` or
 `poll_interval: 0` in `config.yaml` — is said in the plain tone, not in red:
 it is a state, not a failure.
@@ -2263,26 +2263,29 @@ on it until `,` returns it, which asks first because a return withdraws the
 issue's readiness.
 
 `R` only re-reads what vincent already holds. It never asks the issue source
-for anything: imported issues are refreshed on the daemon's reconciler tick.
-`S` is the request to the project's issue source, GitHub or Jira: it asks the
-daemon to sync the project now, and that sync also sweeps the open issues the
-source no longer lists — closing the ones closed there and deleting the ones
-deleted there, which the reconciler tick
-otherwise does only once a day. The note under the list says the sync was
-requested, or that the import is switched off; the issues it changes re-list
-on their own as it lands.
+for anything. `S` is the request to the project's issue source, GitHub or
+Jira: it asks the daemon to sync the project now — importing new issues and
+noting what changed upstream on the ones it has — and that sync also sweeps
+the open issues the source no longer lists, which the reconciler tick
+otherwise does only once a day. It never changes an issue vincent already
+has: a change upstream raises that issue's
+[upstream note](#an-imported-issues-upstream-note--p-u), and `P` on the
+issue takes the tracker's version. The note under the list says the sync was
+requested, or that the import is switched off; new issues appear on their
+own as it lands.
 
 `enter` opens the **issue detail**: the state, id and title, wrapped onto as
 many lines as it needs; the description, rendered as Markdown; the labels,
 kind, priority (`urgent`, `high`, `medium`, `low`, or `none`) and author, and
-its lane (with `!` when a task waits on you); for an imported issue, a
-`source` fact naming `owner/repo#N` and a `sync` fact giving the sync state,
-when it last synced and the reason it stands there; a **Main
+its lane (with `!` when a task waits on you or the tracker changed the
+issue); for an imported issue, a `source` fact naming `owner/repo#N`, and an
+`upstream` fact while its [upstream note](#an-imported-issues-upstream-note--p-u)
+is raised; a **Main
 worktree** section, once the issue has a main branch, naming the branch and
 the task holding it (`enter` on the section opens that task), the chat
 opened on the issue holding it (`enter` opens the chat), or `free`; a
 **Work** line counting the issue's tasks and chats; and, for an imported
-issue, where it came from — the URL and the state GitHub last reported; and
+issue, where it came from — the URL and the state the tracker last reported; and
 the discussion thread under the description, described below.
 
 On a terminal at least 120 columns wide and 18 rows tall, the detail spreads
@@ -2325,7 +2328,7 @@ the Source section](../assets/tui-issue.png)
 An issue imported from Jira reads the same way, under its Jira key:
 
 ![The detail of MOB-7, an issue imported from Jira: its labels, kind and
-author, `source MOB-7` and its sync state, the description, the two public
+author, `source MOB-7`, the description, the two public
 comments marked `· jira`, the Work line with no task or chat yet, and the
 Source section naming the provider, the key, the browse URL on the Jira site
 and the remote state](../assets/tui-issue-jira.png)
@@ -2346,8 +2349,10 @@ and the remote state](../assets/tui-issue-jira.png)
 | `n` | File a new issue in this issue's project |
 | `a` | Create a task from this issue — the form is prefilled from it and editable first, and offers a separate worktree once the issue has a main branch |
 | `i` | Edit the issue in the issue form |
-| `W` | Write a comment in `$EDITOR` — saved empty, nothing is added. Not offered on an issue mirrored from a remote tracker, whose thread is the tracker's |
+| `W` | Write a comment in `$EDITOR` — saved empty, nothing is added. On an imported issue it stays in vincent, never posted to the tracker |
 | `X` | Close or reopen the issue — only what vincent offers for it |
+| `P` | Re-pull an imported issue from its tracker: its title, description and labels are replaced and new comments appended (asks first; never writes to the tracker) |
+| `u` | Dismiss an imported issue's upstream note — closed, reopened or changed upstream |
 | `m` | [Move the issue to another lane](#moving-an-issue-between-lanes--m) — runs the action that lane comes from, or says why it cannot |
 | `D` | Delete the issue permanently (asks first) |
 | `.` | Mark the issue ready when it is idle in progress, or not ready when it is pending hand-off |
@@ -2360,7 +2365,8 @@ The page scrolls first: selecting a task never jumps it away from the
 description, and `▲ n more` / `▼ n more` say when it continues above or below.
 The mouse wheel scrolls it a line per tick, and a click on a task or the Main
 worktree section selects it. `enter` is offered only when there is a row to
-open, and `o` only on an imported issue. An issue a handoff ever took has a
+open, `o` and `P` only on an imported issue a rebind has not left unbound,
+and `u` only while the issue has an upstream note. An issue a handoff ever took has a
 **Handoff** section: each handoff's `H` number, its state, its task — `enter`
 opens it — and this issue's outcome, when and by whom. `.` and `,` are offered
 only where they apply. Long facts — the labels, the URL — and
@@ -2373,7 +2379,29 @@ you opened — or to the task workspace, when you came from one.
 
 The discussion thread sits under the description, oldest first, each comment
 under its author and time and rendered like the description; a comment
-mirrored from a remote tracker is marked with its tracker's name. It refreshes as comments arrive.
+copied from a remote tracker is marked with its tracker's name. It refreshes as comments arrive.
+
+#### An imported issue's upstream note — `P`, `u`
+
+An issue imported from GitHub or Jira is vincent's own: what you do to it
+stays here, and what happens on the tracker does not change it. When the
+tracker closes, reopens or edits it, the issue's facts gain an **upstream**
+line — `closed upstream (Done · Won't Do) · 2026-12-11 15:04`,
+`reopened upstream`, `changed upstream` — and its card on the board carries
+the `!` attention badge. Three things clear it:
+
+- `u` dismisses the note at once: you have seen it, and the issue stays as
+  it is.
+- `P` re-pulls the issue, after asking: *Re-pull issue #N from GitHub? Its
+  title, description and labels are replaced with the tracker's, and
+  comments added there since are appended; local comments and the issue's
+  state stay as they are.* A refused re-pull — the tracker can no longer
+  be read, or its integration is switched off — says why on the note line
+  and changes nothing.
+- `X` closing or reopening the issue here.
+
+The next change on the tracker raises the note again. See
+[Imported issues](issues.md#imported-issues).
 
 #### A chat on the issue — `T`
 
@@ -2446,9 +2474,9 @@ it does not suggest. Priority is `none`, `urgent`, `high`, `medium` or `low`.
 description, the admin and api labels, kind feature and priority
 medium](../assets/tui-issue-form.png)
 
-On an issue imported from GitHub or Jira the title, description and labels
-mirror the issue's tracker, so the form shows them as "mirrored from GitHub"
-or "mirrored from Jira" and will not edit them; kind and priority are vincent's own and save as usual.
+An issue imported from GitHub or Jira is edited like any other, every row
+included; the change stays in vincent. `P` takes the tracker's title,
+description and labels back if you change your mind.
 
 An edit sends only the fields you changed. If someone else changed the issue
 while the form was open, the save is refused and says so: `R` takes the issue
@@ -2459,13 +2487,12 @@ as it is now and keeps your edits on top of it, and `ctrl+s` tries again.
 `X` offers what the issue allows: close on an open issue, reopen on a closed
 one. Closing asks why — completed, not planned, or a duplicate, which then
 asks which issue in the same project it duplicates (or none). On an imported
-issue vincent asks first, and says plainly that the change is written to
-GitHub too — or, when the issue on GitHub has moved or is gone, that it
-changes vincent's copy only.
+issue it is the same: the change stays in vincent, the GitHub issue or Jira
+ticket is left as it is, and the issue's upstream note, if any, is cleared.
 
 `D` deletes an issue in any state, always after asking — unless one of its
 main or side tasks has not finished, which the daemon refuses. Deleting an imported
-issue never deletes it on GitHub, and vincent remembers the deletion so a sync
+issue never deletes it on GitHub or Jira, and vincent remembers the deletion so a sync
 does not import it again.
 
 #### Moving an issue between lanes — `m`

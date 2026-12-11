@@ -3,7 +3,6 @@ package api
 import (
 	"net/http"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -116,25 +115,16 @@ func TestMCPPullWriteToolsOnlyOnAGrantedHandoffsStep(t *testing.T) {
 		t.Errorf("granted step lists %v, want %v", got, want)
 	}
 
-	// Over the same endpoint, the granted close of the item is honoured as
-	// the handoff's; the other handoff's issue is refused.
+	// Over the same endpoint an issue close needs no grant at all: either
+	// issue is vincent's own (task 172 decision 13).
 	cs := h.mcpSession(t, sess.URLPath(), sess.Secret)
-	call := func(id int64) (string, bool) {
-		t.Helper()
+	for _, id := range []int64{bare.ID, granted.ID} {
 		res, err := cs.CallTool(t.Context(), &sdk.CallToolParams{Name: "issue_close", Arguments: map[string]any{"id": id}})
 		if err != nil {
 			t.Fatalf("issue_close: %v", err)
 		}
-		return res.Content[0].(*sdk.TextContent).Text, res.IsError
-	}
-	if text, isErr := call(bare.ID); !isErr || !strings.Contains(text, issueReasonForgeWrite) {
-		t.Errorf("close outside the handoff = %v %s, want refused", isErr, text)
-	}
-	if text, isErr := call(granted.ID); isErr {
-		t.Fatalf("granted close = %s", text)
-	}
-	writes, err := h.st.IssueWrites(t.Context(), granted.ID)
-	if err != nil || len(writes) != 1 || writes[0].Op != store.OutboxOpSetState || string(writes[0].Origin) != "handoff" {
-		t.Errorf("writes = %+v, %v; want one set_state by handoff", writes, err)
+		if res.IsError {
+			t.Errorf("issue_close %d = %s", id, res.Content[0].(*sdk.TextContent).Text)
+		}
 	}
 }

@@ -10,37 +10,29 @@ import (
 	"github.com/lezli01/vincent/internal/store"
 )
 
-// The issue importer (task 130.8, spec §5.6): on its provider's tick
-// (issuesyncer.go) it imports and refreshes each bound project's issues into the project's own
-// issue set, and records how the last attempt went on the project's
+// The issue importer (task 130.8, task 172, spec §5.6): on its provider's
+// tick (issuesyncer.go) it imports each bound project's new issues into the
+// project's own issue set, notes what moved upstream on the ones it already
+// has, and records how the last attempt went on the project's
 // issue_sync_state row.
 //
 // It talks to an issuesource.Source, never to a provider's client (task 142
 // decision 2, which supersedes task 130 decision 15.1): the source lists,
 // reads and maps, and this file keeps the policy — watermarks, the initial
 // import, incremental passes, the sweep's cadence, tombstones and failure
-// recording. GitHub is the only source today. Its posture is the opposite of
-// the pull request half's on one point — a failure is never quiet. It is
-// logged and recorded with its reason, because a sync that silently stopped
-// is an issue list that silently lies; issue.sync_changed announces only the
-// transitions, so a failing project is one event, not one per tick.
+// recording. Its posture is the opposite of the pull request half's on one
+// point — a failure is never quiet. It is logged and recorded with its
+// reason, because a sync that silently stopped is an issue list that
+// silently lies; issue.sync_changed announces only the transitions, so a
+// failing project is one event, not one per tick.
 //
-// One remote signal deletes a local row: an issue the provider answers gone
-// for (GitHub's 410) was deleted there, and is deleted here, leaving a
-// tombstone (task 130 decision 6, amended). Every other one keeps it: a
-// closed issue is closed, a transferred one is marked moved, an unreadable
-// one missing.
-//
-// The comment pass (task 130 decision 24, 130.16) follows the issue pass on
-// the same tick. On a source with a repository-wide listing
-// (issuesource.RepoCommentLister — GitHub) one conditional listing mirrors
-// each comment onto the imported issue it belongs to; an issue's thread
-// older than the comment watermark is filled in once, by a per-issue read,
-// when the issue is first imported or a backfill placeholder is adopted
-// (decision 24.2). On a source without one, the pass reads the thread of
-// each imported issue the issue pass listed. Either way it is read-only, and
-// a comment deleted on the provider is never detected, so its row stays
-// (decision 24.1).
+// An imported issue is vincent's own (task 172 decision 1). The importer
+// never writes its title, body, labels, state or thread after the import,
+// and nothing a provider says deletes it: a close or an edit upstream
+// raises the issue's upstream note (store.UpsertRemoteIssue), a moved issue
+// the source can still read is followed silently, and one it cannot read
+// says nothing until a re-pull asks (decision 7). An issue's thread is
+// copied when it is imported, and appended to only by a re-pull.
 
 const (
 	// issueProvider is the GitHub source's provider column value, which
@@ -54,9 +46,9 @@ const (
 	// instantly consistent, so a little overlap catches a row indexed late;
 	// re-reading an unchanged row writes nothing.
 	sinceOverlap = 2 * time.Minute
-	// fullScanEvery paces the open-set sweep for moved and missing issues,
-	// which no `since` listing reports: a transferred or deleted issue is
-	// simply not in it.
+	// fullScanEvery paces the open-set sweep for moved issues, which no
+	// `since` listing reports: an issue moved out of the binding is simply
+	// not in it.
 	fullScanEvery = 24 * time.Hour
 	// fullScanCalls bounds the sweep's listing at this many capped walks
 	// (10,000 open issues); a repository larger than that is swept for
@@ -134,9 +126,6 @@ type issuePass struct {
 	project store.Project
 	b       issuesource.Binding
 	st      *store.IssueSyncState
-	// listed is every issue the issue pass listed, for the per-issue comment
-	// pass of a source with no repository-wide listing.
-	listed []issuesource.Issue
 }
 
 func (p *issuePass) provider() string { return p.src.Provider() }
@@ -278,20 +267,12 @@ func (p *issuePass) incremental(ctx context.Context, now time.Time) error {
 	return nil
 }
 
-// applyIssues upserts a listing's issues and advances the watermark. The
-// inclusive `since` repeats the boundary rows: within a page a remote key
-// is written once, and across passes the repeat is a refresh of an
+// applyIssues imports or observes a listing's issues and advances the
+// watermark. The inclusive `since` repeats the boundary rows: within a page
+// a remote key is written once, and across passes the repeat observes an
 // unchanged row, which writes no event.
 func (p *issuePass) applyIssues(ctx context.Context, page issuesource.Page) error {
 	st := p.st
-	confirmed, err := p.confirmLagged(ctx, page.Issues)
-	if err != nil {
-		return err
-	}
-	if p.r.afterConfirm != nil {
-		p.r.afterConfirm()
-	}
-	_, lagging := p.src.(issuesource.LaggingLister)
 	seen := map[string]bool{}
 	for i := range page.Issues {
 		is := &page.Issues[i]
@@ -300,31 +281,10 @@ func (p *issuePass) applyIssues(ctx context.Context, page issuesource.Page) erro
 			continue
 		}
 		seen[key] = true
-		// The watermark advances by what the listing said, confirmed or
-		// not: the listing is what the next bound is asked of.
 		st.Watermark = laterOf(st.Watermark, is.UpdatedAt())
-		if c, held := confirmed[key]; held {
-			if c == nil {
-				// The confirming read did not find it here; the sweep
-				// decides about a missing or moved issue, not a listing.
-				continue
-			}
-			is = c
-		}
-		apply := is
-		if _, held := confirmed[key]; !held && lagging {
-			// Not re-read: if the drain settled a write since
-			// confirmLagged looked, the store holds the local state
-			// rather than adopt what may be the pre-write value, and the
-			// next pass re-reads it by id (review F1 on #945).
-			u := *is
-			u.Remote.Unconfirmed = true
-			apply = &u
-		}
-		if err := p.applyIssue(ctx, apply, needsBackfill(st)); err != nil {
+		if err := p.applyIssue(ctx, is); err != nil {
 			return err
 		}
-		p.listed = append(p.listed, *is)
 	}
 	// ResumeSince counts pull request rows too, so a window holding only
 	// pull requests still moves the cursor.
@@ -332,116 +292,17 @@ func (p *issuePass) applyIssues(ctx context.Context, page issuesource.Page) erro
 	return nil
 }
 
-// confirmLagged is task 142.13 decision 1: on a source whose listing may
-// trail its own writes (issuesource.LaggingLister — Jira's search index), a
-// listed state that differs from the local one, on an issue whose newest
-// state write is done, may be the index still showing the state from before
-// that write. Each such issue is re-read by id — a consistent read, through
-// BulkGetter when the source has it — and the listing's copy is replaced by
-// what the read reports; a key mapped to nil was not found at the binding,
-// and the listing's copy is not applied. There is no time window and no
-// clock comparison. A source that does not lag (GitHub) is untouched, and
-// the store's own hold rules (pending and failed writes) still apply after.
-// The choice is made before the refresh's transaction opens, so a write the
-// drain settles in between is caught there instead: applyIssues marks every
-// listed copy this did not re-read Unconfirmed, and the store holds the
-// local state over a done write such a copy disagrees with.
-func (p *issuePass) confirmLagged(ctx context.Context, listed []issuesource.Issue) (map[string]*issuesource.Issue, error) {
-	if _, ok := p.src.(issuesource.LaggingLister); !ok {
-		return nil, nil
-	}
-	var rems []store.IssueRemote
-	for i := range listed {
-		is := &listed[i]
-		suspect, err := p.writtenSince(ctx, is)
-		if err != nil {
-			return nil, err
-		}
-		if suspect {
-			rems = append(rems, store.IssueRemote{
-				Provider: is.Remote.Provider, RemoteKey: is.Remote.RemoteKey,
-				Repo: is.Remote.Repo, Number: is.Remote.Number,
-			})
-		}
-	}
-	if len(rems) == 0 {
-		return nil, nil
-	}
-	out := make(map[string]*issuesource.Issue, len(rems))
-	if bulk, ok := p.src.(issuesource.BulkGetter); ok {
-		for start := 0; start < len(rems); start += issuesource.BulkGetMax {
-			batch := rems[start:min(start+issuesource.BulkGetMax, len(rems))]
-			got, err := bulk.GetIssues(ctx, p.b, batch)
-			if err != nil {
-				return nil, err
-			}
-			for _, rem := range batch {
-				bi, found := got[rem.RemoteKey]
-				if !found || bi.MovedTo != "" {
-					out[rem.RemoteKey] = nil
-					continue
-				}
-				is := bi.Issue
-				out[rem.RemoteKey] = &is
-			}
-		}
-		return out, nil
-	}
-	for _, rem := range rems {
-		is, err := p.src.GetIssue(ctx, p.b, rem)
-		if err != nil {
-			if f := p.src.Classify(err); f.Reason == issuesource.ReasonNotFound || f.Reason == issuesource.ReasonMoved {
-				out[rem.RemoteKey] = nil
-				continue
-			}
-			return nil, err
-		}
-		out[rem.RemoteKey] = &is
-	}
-	return out, nil
-}
-
-// writtenSince reports whether is, as listed, differs from its local issue's
-// state while that issue's newest state write is done: the one case a
-// lagging listing could revert a write just made.
-func (p *issuePass) writtenSince(ctx context.Context, is *issuesource.Issue) (bool, error) {
-	st := p.r.store
-	id, ok, err := st.IssueIDByRemoteKey(ctx, p.project.ID, p.provider(), is.Remote.RemoteKey)
-	if err != nil || !ok {
-		return false, err
-	}
-	iss, err := st.GetIssue(ctx, id)
-	if err != nil {
-		return false, err
-	}
-	if is.StateValue.Same(store.RemoteStateOf(iss.State, iss.CloseReason)) {
-		return false, nil
-	}
-	writes, err := st.IssueWrites(ctx, id)
-	if err != nil {
-		return false, err
-	}
-	for i := len(writes) - 1; i >= 0; i-- {
-		if writes[i].Op == store.OutboxOpSetState {
-			return writes[i].Status == store.OutboxDone, nil
-		}
-	}
-	return false, nil
-}
-
-// applyIssue writes one provider issue. A backfill placeholder with its
-// number is adopted first (task 130 decision 22.3). A closed issue nothing
-// here knows is skipped — closed history is not imported — and a tombstoned
-// one is never resurrected: the upsert refuses it. An issue that arrives
-// here for the first time brings its existing thread with it (task 130
-// decision 24.2) when backfill says the comment pass would not.
-func (p *issuePass) applyIssue(ctx context.Context, is *issuesource.Issue, backfill bool) error {
+// applyIssue writes one provider issue (task 172). A backfill placeholder
+// with its number is adopted first (task 130 decision 22.3). A closed issue
+// nothing here knows is skipped — closed history is not imported — and a
+// tombstoned one is never resurrected: the upsert refuses it. An issue
+// imported now brings its thread with it, read before the write so a
+// failing read writes nothing and the next tick asks again; a known one is
+// only observed (store.UpsertRemoteIssue), and its thread is left alone
+// until a re-pull (decision 10).
+func (p *issuePass) applyIssue(ctx context.Context, is *issuesource.Issue) error {
 	r := p.r
-	var thread []issuesource.Comment
-	var err error
-	if backfill {
-		thread, err = p.threadToBackfill(ctx, is)
-	}
+	thread, err := p.threadToImport(ctx, is)
 	if err != nil {
 		return err
 	}
@@ -474,11 +335,10 @@ func (p *issuePass) remoteIssue(is *issuesource.Issue) store.RemoteIssue {
 }
 
 // adoptPlaceholder re-keys the never-synced backfill placeholder with
-// is's repository and number onto is's remote key, adopting the provider's
-// content and state (task 130 decision 22.3), and writes thread onto it —
-// the placeholder never had one mirrored (decision 24.2). It reports false
-// when there is none, when the remote key is already known, or when the
-// source has no placeholders — then the usual upsert applies.
+// is's repository and number onto is's remote key (task 130 decision 22.3)
+// and writes thread onto it — the placeholder never had one copied. It
+// reports false when there is none, when the remote key is already known,
+// or when the source has no placeholders — then the usual upsert applies.
 func (p *issuePass) adoptPlaceholder(ctx context.Context, is *issuesource.Issue, thread []issuesource.Comment) (bool, error) {
 	if !p.adopts() {
 		return false, nil
@@ -499,19 +359,17 @@ func (p *issuePass) adoptPlaceholder(ctx context.Context, is *issuesource.Issue,
 	return true, p.writeComments(ctx, id, thread)
 }
 
-// threadToBackfill reads is's whole thread when this write is about to
-// bring is in for the first time — imported, or a backfill placeholder
-// adopted — and the provider counts comments on it (task 130 decision
-// 24.2). The comment listing is bounded by its watermark, so without this
-// an issue imported after the watermark passed its comments would show half
-// a thread. A count of zero costs nothing, and an issue already known is the
-// comment pass's to keep current.
+// threadToImport reads is's whole thread when this write is about to bring
+// is in for the first time — imported, or a backfill placeholder adopted —
+// and the provider counts comments on it. A count of zero costs nothing,
+// and an issue already known gets none: its thread is a snapshot,
+// refreshed only by a re-pull (task 172 decisions 3, 10).
 //
 // The read comes before the write on purpose: were it after, a read failing
 // on a rate limit would leave the issue imported and the next tick no longer
-// seeing it as new, so its thread would never be backfilled. Read first, a
+// seeing it as new, so its thread would never be read. Read first, a
 // failure writes nothing and the next tick asks again.
-func (p *issuePass) threadToBackfill(ctx context.Context, is *issuesource.Issue) ([]issuesource.Comment, error) {
+func (p *issuePass) threadToImport(ctx context.Context, is *issuesource.Issue) ([]issuesource.Comment, error) {
 	if is.Comments <= 0 {
 		return nil, nil
 	}
@@ -535,25 +393,16 @@ func (p *issuePass) threadToBackfill(ctx context.Context, is *issuesource.Issue)
 	return p.src.ListComments(ctx, p.b, is)
 }
 
-// needsBackfill reports whether an issue arriving now needs its existing
-// thread read on its own (task 130 decision 24.2): only once the comment
-// pass has a bound. Until then its next listing walks the repository's
-// comments from the beginning — this tick, after the issue pass — and
-// reaches every comment of every issue imported before it, so a per-issue
-// read would list the same comments twice: on a project's first import,
-// one request per discussed issue for nothing. A source with no
-// repository-wide listing never sets the bound, and its comment pass reads
-// every listed thread anyway.
-func needsBackfill(st *store.IssueSyncState) bool {
-	return st.CommentSince != nil
-}
-
-// sweepOpenSet finds the open issues here the provider no longer lists as
-// open, and asks after each one: closed is written, transferred is moved,
-// deleted is deleted, unreadable is missing. A source with a bulk read
-// (issuesource.BulkGetter) is asked BulkGetMax at a time, and on it absent
-// is missing — never deleted (probeBatch). An id-ordered open walk resumes
-// by its cursor, a time-ordered one by its time.
+// sweepOpenSet finds the imported issues that were open upstream when the
+// poll last looked but that the binding's open listing no longer has, and
+// asks after each one (task 172 decision 7): one closed upstream is
+// observed — it raises the issue's note — and one that moved where the
+// source can still read it is followed, silently. One that cannot be read
+// — deleted, hidden, transferred out of reach — is left as it is: it says
+// nothing until a re-pull asks. Nothing here deletes or changes an issue.
+// A source with a bulk read (issuesource.BulkGetter) is asked BulkGetMax at
+// a time. An id-ordered open walk resumes by its cursor, a time-ordered one
+// by its time.
 func (p *issuePass) sweepOpenSet(ctx context.Context) error {
 	r := p.r
 	open := map[string]bool{}
@@ -608,7 +457,7 @@ func (p *issuePass) sweepOpenSet(ctx context.Context) error {
 			}
 			continue
 		}
-		if err := p.probeIssue(ctx, rem, needsBackfill(p.st)); err != nil {
+		if err := p.probeIssue(ctx, rem); err != nil {
 			return err
 		}
 	}
@@ -620,11 +469,8 @@ func (p *issuePass) sweepOpenSet(ctx context.Context) error {
 
 // probeBatch is the sweep's read of up to BulkGetMax remotes the open
 // listing lacked, through a source that reads many in one call (Jira's
-// bulkfetch). An absent one is marked missing and never deleted: the
-// provider answers deleted and unreadable alike by leaving it out, so
-// GitHub's "gone deletes" rule has no analogue here. A moved one is marked
-// moved and its row rewritten to where it went; any other is refreshed, as
-// a single probe's answer is.
+// bulkfetch). An absent one is left alone; a moved one is followed to
+// where it went; any other is observed, as a single probe's answer is.
 func (p *issuePass) probeBatch(ctx context.Context, bulk issuesource.BulkGetter, batch []store.IssueRemote) error {
 	got, err := bulk.GetIssues(ctx, p.b, batch)
 	if err != nil {
@@ -634,9 +480,9 @@ func (p *issuePass) probeBatch(ctx context.Context, bulk issuesource.BulkGetter,
 		bi, ok := got[rem.RemoteKey]
 		switch {
 		case !ok:
-			err = p.markRemote(ctx, rem, store.RemoteStatusMissing, "")
+			p.unreadable(rem, "")
 		case bi.MovedTo != "":
-			err = p.relocate(ctx, rem, &bi.Issue, bi.MovedTo)
+			err = p.relocate(ctx, rem, &bi.Issue)
 		default:
 			_, _, err = p.r.store.UpsertRemoteIssue(ctx, p.remoteIssue(&bi.Issue), issuestate.Sync)
 		}
@@ -647,51 +493,40 @@ func (p *issuePass) probeBatch(ctx context.Context, bulk issuesource.BulkGetter,
 	return nil
 }
 
-// relocate marks rem moved to location and rewrites its row to is's new
-// repository, number, key and URL — a source that read the issue where it
-// went (task 142.12).
-func (p *issuePass) relocate(ctx context.Context, rem store.IssueRemote, is *issuesource.Issue, location string) error {
+// relocate follows rem to is's new repository, number, key and URL — a
+// source that read the issue where it went (task 142.12) — silently (task
+// 172 decision 7).
+func (p *issuePass) relocate(ctx context.Context, rem store.IssueRemote, is *issuesource.Issue) error {
 	r := p.r
-	if err := r.store.RelocateIssueRemote(ctx, p.project.ID, p.provider(), rem.RemoteKey, p.remoteIssue(is), location); err != nil {
+	if err := r.store.RelocateIssueRemote(ctx, p.project.ID, p.provider(), rem.RemoteKey, p.remoteIssue(is)); err != nil {
 		return err
 	}
-	r.logger.Info("issue no longer on its provider where it was", "project", p.project.ID,
-		"provider", p.provider(), "repo", p.b.String(), "issue", rem.Number, "status", store.RemoteStatusMoved,
-		"location", location, "to_repo", is.Remote.Repo, "to_issue", is.Remote.Number)
+	r.logger.Info("followed an issue that moved on its provider", "project", p.project.ID,
+		"provider", p.provider(), "repo", p.b.String(), "issue", rem.Number,
+		"to_repo", is.Remote.Repo, "to_issue", is.Remote.Number)
 	return nil
 }
 
-// markRemote records what a probe learned of rem.
-func (p *issuePass) markRemote(ctx context.Context, rem store.IssueRemote, status, location string) error {
-	r := p.r
-	if err := r.store.SetIssueRemoteStatus(ctx, p.project.ID, p.provider(), rem.RemoteKey, status, location); err != nil {
-		return err
-	}
-	r.logger.Info("issue no longer on its provider where it was", "project", p.project.ID,
-		"provider", p.provider(), "repo", p.b.String(), "issue", rem.Number, "status", status, "location", location)
-	return nil
+// unreadable logs a remote the sweep could not read where it was. Nothing
+// is written (task 172 decision 7).
+func (p *issuePass) unreadable(rem store.IssueRemote, why string) {
+	p.r.logger.Debug("issue no longer readable on its provider", "project", p.project.ID,
+		"provider", p.provider(), "repo", p.b.String(), "issue", rem.Number, "reason", why)
 }
 
 // probeIssue is one single-issue read for a remote the open listing lacked.
-func (p *issuePass) probeIssue(ctx context.Context, rem store.IssueRemote, backfill bool) error {
+func (p *issuePass) probeIssue(ctx context.Context, rem store.IssueRemote) error {
 	r := p.r
-	projectID := p.project.ID
 	is, err := p.src.GetIssue(ctx, p.b, rem)
-	status, location := "", ""
 	switch f := p.src.Classify(err); {
 	case err == nil:
-		// Usually closed; open is the listing lagging, and the refresh is
-		// right either way. The answer's remote key is the one asked about —
-		// an answer about another issue is ReasonMoved. A backfill
-		// placeholder has no remote key to compare, so its answer adopts it
-		// (task 130 decision 22.3): a backfilled issue closed on GitHub is
-		// re-keyed and closed here.
+		// Usually closed; open is the listing lagging, and observing is
+		// right either way. A backfill placeholder has no remote key to
+		// compare, so its answer adopts it (task 130 decision 22.3).
 		if store.IsPlaceholderRemote(rem) {
-			var thread []issuesource.Comment
-			if backfill {
-				if thread, err = p.threadToBackfill(ctx, &is); err != nil {
-					return err
-				}
+			thread, err := p.threadToImport(ctx, &is)
+			if err != nil {
+				return err
 			}
 			if adopted, err := p.adoptPlaceholder(ctx, &is, thread); err != nil || adopted {
 				return err
@@ -702,147 +537,17 @@ func (p *issuePass) probeIssue(ctx context.Context, rem store.IssueRemote, backf
 	case f.Reason == issuesource.ReasonMoved && is.Remote.Repo != "":
 		// A source that read the issue where it went (Jira): the row
 		// follows it there.
-		return p.relocate(ctx, rem, &is, f.Location)
-	case f.Reason == issuesource.ReasonMoved:
-		status, location = store.RemoteStatusMoved, f.Location
-		if strings.Contains(location, "/discussions/") {
-			// Converted to a discussion: it is no longer an issue anywhere.
-			status, location = store.RemoteStatusMissing, ""
-		}
-	case f.Reason == issuesource.ReasonGone:
-		// Deleted on the provider: the issue goes here too, leaving the
-		// remote row as a tombstone so no later import brings it back. A
-		// 404 is not this — it is also what a lost grant answers — and an
-		// issue a live task works in keeps its row, marked missing, until
-		// that task settles and a human deletes it.
-		if rem.IssueID != nil {
-			err := r.store.DeleteIssue(ctx, *rem.IssueID, issuestate.Sync)
-			if err == nil {
-				r.logger.Info("issue deleted on its provider, deleted here", "project", projectID,
-					"provider", p.provider(), "repo", p.b.String(), "issue", rem.Number)
-				return nil
-			}
-			if _, live := store.AsIssueHasLiveMainTask(err); !live {
-				return err
-			}
-		}
-		status = store.RemoteStatusMissing
-	case f.Reason == issuesource.ReasonNotFound:
-		status = store.RemoteStatusMissing
+		return p.relocate(ctx, rem, &is)
+	case f.Reason == issuesource.ReasonMoved, f.Reason == issuesource.ReasonGone,
+		f.Reason == issuesource.ReasonNotFound:
+		p.unreadable(rem, f.Reason)
+		return nil
 	default:
 		return err
 	}
-	return p.markRemote(ctx, rem, status, location)
 }
 
-// syncComments is the comment pass (task 130 decision 24, 130.16), through
-// the source's repository-wide listing when it has one and each listed
-// issue's thread when it does not.
-func (p *issuePass) syncComments(ctx context.Context) error {
-	if lister, ok := p.src.(issuesource.RepoCommentLister); ok {
-		return p.syncRepoComments(ctx, lister)
-	}
-	return p.syncListedThreads(ctx)
-}
-
-// syncRepoComments is one conditional listing of the repository's issue
-// comments from the stored bound, with incremental's rules — the bound
-// moves only with the watermark, so an idle repository answers 304. The
-// first pass has no bound and walks from the beginning; a walk cut short at
-// the page cap resumes on the next tick from exactly where it stopped.
-func (p *issuePass) syncRepoComments(ctx context.Context, lister issuesource.RepoCommentLister) error {
-	st := p.st
-	var since time.Time
-	if st.CommentSince != nil {
-		since = *st.CommentSince
-	}
-	page, err := lister.ListRepoComments(ctx, p.b, issuesource.CommentQuery{Since: since, ETag: st.CommentETag})
-	if err != nil {
-		return err
-	}
-	if page.Unchanged {
-		return nil
-	}
-	before := st.CommentWatermark
-	seen := map[string]bool{}
-	for i := range page.Comments {
-		c := &page.Comments[i]
-		if seen[c.Remote.RemoteKey] {
-			continue
-		}
-		seen[c.Remote.RemoteKey] = true
-		if err := p.applyComment(ctx, c); err != nil {
-			return err
-		}
-		st.CommentWatermark = laterOf(st.CommentWatermark, c.Remote.UpdatedAt)
-	}
-	st.CommentWatermark = laterOf(st.CommentWatermark, page.ResumeSince)
-	st.CommentETag = page.ETag
-	switch {
-	case page.Truncated && st.CommentWatermark != nil:
-		// GitHub's since is inclusive, so resuming from the last row read
-		// repeats only the rows at that instant; without sinceOverlap the
-		// resume always moves forward, however many comments share the
-		// overlap window.
-		resume := *st.CommentWatermark
-		st.CommentSince = &resume
-		st.CommentETag = ""
-	case !sameTime(before, st.CommentWatermark):
-		// A new question: the stored ETag answered the old one.
-		st.CommentSince = sinceFrom(st.CommentWatermark)
-		st.CommentETag = ""
-	}
-	return nil
-}
-
-// applyComment mirrors one listed comment onto the imported issue with its
-// number in the binding. GitHub's listing carries a pull request's
-// conversation comments under the same numbers, and comments on issues
-// never imported (closed history, an import still under way); neither has
-// an issue here, and both are ignored (task 130 decision 24.4) — the
-// backfill brings the earlier thread of an issue imported later.
-func (p *issuePass) applyComment(ctx context.Context, c *issuesource.Comment) error {
-	r := p.r
-	id, ok, err := r.store.IssueIDByRemoteNumber(ctx, p.project.ID, p.provider(), p.b.String(), c.IssueNumber)
-	if err != nil || !ok {
-		return err
-	}
-	_, err = r.store.UpsertRemoteIssueComment(ctx, id, c.Remote)
-	return err
-}
-
-// syncListedThreads is the comment pass of a source with no
-// repository-wide listing (task 142.4): the thread of every issue the issue
-// pass listed and imported, attached by the issue's remote key. An issue's
-// comments moving moves its update time, so an issue not listed this pass
-// has no new comment to read; one listed but not imported (closed history)
-// is not asked about.
-func (p *issuePass) syncListedThreads(ctx context.Context) error {
-	r := p.r
-	for i := range p.listed {
-		is := &p.listed[i]
-		if is.Comments <= 0 {
-			continue
-		}
-		id, ok, err := r.store.IssueIDByRemoteKey(ctx, p.project.ID, p.provider(), is.Remote.RemoteKey)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			continue
-		}
-		thread, err := p.src.ListComments(ctx, p.b, is)
-		if err != nil {
-			return err
-		}
-		if err := p.writeComments(ctx, id, thread); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// writeComments mirrors a thread onto issueID.
+// writeComments copies a thread onto issueID.
 func (p *issuePass) writeComments(ctx context.Context, issueID int64, thread []issuesource.Comment) error {
 	for i := range thread {
 		if _, err := p.r.store.UpsertRemoteIssueComment(ctx, issueID, thread[i].Remote); err != nil {

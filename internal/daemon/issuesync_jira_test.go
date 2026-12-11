@@ -20,9 +20,9 @@ import (
 
 // The importer's Jira rules (task 142.12, #908) against stub sources whose
 // Provider is jira, driven through the Jira pass: an id-ordered initial
-// import resumed by cursor, the sticky project id, the bulk sweep that marks
-// absent issues missing and never deletes, and a moved issue's row
-// following it. The Jira source itself is another unit's; these stubs hold
+// import resumed by cursor, the sticky project id, the bulk sweep that
+// leaves absent issues alone and never deletes, and a moved issue's row
+// following it silently (task 172 decision 7). The Jira source itself is another unit's; these stubs hold
 // the importer to the seam it implements.
 
 const (
@@ -105,12 +105,10 @@ func (*jiraStub) mapped(is *jiraStubIssue) issuesource.Issue {
 		Number: is.number, URL: browseURL(is.project, is.number), RemoteJSON: "{}",
 		Title: is.title, State: issuestate.Open, RemoteUpdatedAt: &updated,
 	}
-	v := store.IssueStateValue{State: string(issuestate.Open)}
 	if !is.open {
-		ri.State, ri.CloseReason = issuestate.Closed, issuestate.Completed
-		v = store.IssueStateValue{State: string(issuestate.Closed), Reason: string(issuestate.Completed)}
+		ri.State, ri.Status = issuestate.Closed, "Done · Done"
 	}
-	return issuesource.Issue{Remote: ri, StateValue: v}
+	return issuesource.Issue{Remote: ri}
 }
 
 func (s *jiraStub) ListIssues(_ context.Context, _ issuesource.Binding, opts issuesource.ListOptions) (issuesource.Page, error) {
@@ -204,16 +202,6 @@ func (s *jiraStub) GetIssue(_ context.Context, _ issuesource.Binding, rem store.
 func (s *jiraStub) ListComments(context.Context, issuesource.Binding, *issuesource.Issue) ([]issuesource.Comment, error) {
 	s.calls = append(s.calls, "comments")
 	return nil, nil
-}
-
-func (s *jiraStub) SetIssueState(context.Context, issuesource.Binding, store.IssueRemote, store.IssueStateValue) error {
-	s.calls = append(s.calls, "set")
-	return errors.New("jira stub: no write-back")
-}
-
-func (s *jiraStub) CreateComment(context.Context, issuesource.Binding, store.IssueRemote, string) (string, error) {
-	s.calls = append(s.calls, "post")
-	return "", errors.New("jira stub: no write-back")
 }
 
 func (*jiraStub) Classify(err error) issuesource.Failure {
@@ -359,8 +347,10 @@ func TestJiraImportResumesByIdCursor(t *testing.T) {
 
 	f.now = issueBase.Add(12*time.Hour + 10*time.Minute)
 	f.tick(t)
-	if got := f.jiraIssues(t)["10001"]; got.Title != "retitled mid-import" {
-		t.Errorf("the issue changed mid-import was skipped: %q", got.Title)
+	// What the walk read is the upstream snapshot: the issue's own title
+	// is vincent's (task 172).
+	if got := f.jiraIssues(t)["10001"]; got.Remote.Upstream.Title != "retitled mid-import" {
+		t.Errorf("the issue changed mid-import was skipped: %q", got.Remote.Upstream.Title)
 	}
 	st = f.syncState(t)
 	if want := issueBase.Add(11*time.Hour + 43*time.Minute); st.Since == nil || !st.Since.Equal(want) {
@@ -436,14 +426,14 @@ func TestJiraIncrementalWalksAWindowBiggerThanAPass(t *testing.T) {
 	got := f.jiraIssues(t)
 	retitled := 0
 	for _, is := range issues[1:] {
-		if got[strconv.Itoa(is.id)].Title == is.title {
+		if got[strconv.Itoa(is.id)].Remote.Upstream.Title == is.title {
 			retitled++
 		}
 	}
 	if retitled != n-1 {
 		t.Errorf("retitled %d of %d, want every bulk-edited issue read", retitled, n-1)
 	}
-	if title := got[strconv.Itoa(issues[0].id)].Title; title != "changed mid-walk" {
+	if title := got[strconv.Itoa(issues[0].id)].Remote.Upstream.Title; title != "changed mid-walk" {
 		t.Errorf("the issue changed behind the cursor = %q", title)
 	}
 }
@@ -567,10 +557,10 @@ func TestJiraPassFailuresStop(t *testing.T) {
 }
 
 // TestJiraBulkSweep: the sweep reads the open issues the listing lacked
-// BulkGetMax at a time, never one by one: a closed one is closed, a moved
-// one's row follows it, and an absent one — deleted or unreadable alike —
-// is marked missing and never deleted. Each comes back to live when a
-// listing at the binding returns it again.
+// BulkGetMax at a time, never one by one: a closed one raises its note and
+// stays open here, a moved one's row follows it silently, and an absent one
+// — deleted or unreadable alike — is left as it was, never deleted. A moved
+// one listed at the binding again is followed back.
 func TestJiraBulkSweep(t *testing.T) {
 	issues := manyJiraIssues(205, func(i int) time.Time { return issueBase.Add(time.Duration(i) * time.Second) })
 	src := &jiraFull{jiraStub: newJiraStub(issues...), projectID: "10042"}
@@ -605,22 +595,23 @@ func TestJiraBulkSweep(t *testing.T) {
 	if len(got) != 205 {
 		t.Errorf("the sweep deleted issues: %d left", len(got))
 	}
-	if is := got["10001"]; is.State != issuestate.Closed || is.Remote.Status != store.RemoteStatusLive {
-		t.Errorf("closed: %+v / %+v", is, is.Remote)
+	if is := got["10001"]; is.State != issuestate.Open || is.Remote.Status != store.RemoteStatusLive ||
+		is.Remote.Note.State != issuestate.Closed || is.Remote.Note.Status != "Done · Done" {
+		t.Errorf("closed upstream: %+v / %+v", is, is.Remote)
 	}
 	moved := got["10002"].Remote
-	if moved.Status != store.RemoteStatusMoved || moved.Repo != jiraSite+"/OPS" || moved.Number != 31 ||
-		moved.URL != browseURL("OPS", 31) || !strings.Contains(moved.RemoteJSON, browseURL("OPS", 31)) {
+	if moved.Status != store.RemoteStatusLive || moved.Repo != jiraSite+"/OPS" || moved.Number != 31 ||
+		moved.URL != browseURL("OPS", 31) || moved.Note.Raised() {
 		t.Errorf("moved: %+v", moved)
 	}
-	if r := got["10003"].Remote; r.Status != store.RemoteStatusMissing {
-		t.Errorf("absent: %+v", r)
+	if is := got["10003"]; is.State != issuestate.Open || is.Remote.Status != store.RemoteStatusLive || is.Remote.Note.Raised() {
+		t.Errorf("absent: %+v / %+v", is, is.Remote)
 	}
-	if r := got["10004"].Remote; r.Status != store.RemoteStatusLive {
+	if r := got["10004"].Remote; r.Status != store.RemoteStatusLive || r.Note.Raised() {
 		t.Errorf("still open, unlisted: %+v", r)
 	}
 
-	// Both return to the binding and are listed again: live.
+	// Both are listed at the binding again.
 	src.byID[10002].project, src.byID[10002].number, src.byID[10002].hidden = "ENG", 2, false
 	src.byID[10003].absent, src.byID[10003].hidden = false, false
 	src.byID[10002].updated = f.now
@@ -640,7 +631,7 @@ func TestJiraBulkSweep(t *testing.T) {
 
 // TestJiraMovedProbeRewrites: without a bulk read, the sweep's single read
 // of a moved issue answers it where it went, and the row is rewritten to
-// that project, number and URL and marked moved there.
+// that project, number and URL, silently; an absent one is left alone.
 func TestJiraMovedProbeRewrites(t *testing.T) {
 	src := newJiraStub(
 		&jiraStubIssue{id: 10001, number: 1, open: true, updated: issueBase},
@@ -659,18 +650,18 @@ func TestJiraMovedProbeRewrites(t *testing.T) {
 	}
 	got := f.jiraIssues(t)
 	r := got["10001"].Remote
-	if r.Status != store.RemoteStatusMoved || r.Repo != jiraSite+"/OPS" || r.Number != 9 || r.URL != browseURL("OPS", 9) {
+	if r.Status != store.RemoteStatusLive || r.Repo != jiraSite+"/OPS" || r.Number != 9 || r.URL != browseURL("OPS", 9) || r.Note.Raised() {
 		t.Errorf("moved: %+v", r)
 	}
-	if r := got["10002"].Remote; r.Status != store.RemoteStatusMissing {
+	if r := got["10002"].Remote; r.Status != store.RemoteStatusLive || r.Repo != jiraSite+"/ENG" || r.Note.Raised() {
 		t.Errorf("absent: %+v", r)
 	}
 }
 
-// TestJiraImportKeepsAPendingLocalClose: the write-pending hold applies to
-// a Jira row as to a GitHub one — a human close waiting in the outbox is
-// not reverted by an import that still reports the issue open.
-func TestJiraImportKeepsAPendingLocalClose(t *testing.T) {
+// TestJiraImportKeepsTheLocalIssue: a known Jira issue retitled upstream
+// keeps its local state and title (task 172 decisions 2, 3); the edit
+// raises its note and emits issue.upstream_changed.
+func TestJiraImportKeepsTheLocalIssue(t *testing.T) {
 	src := newJiraStub(&jiraStubIssue{id: 10001, number: 1, open: true, updated: issueBase})
 	f := newJiraFixture(t, src)
 	f.tick(t)
@@ -683,7 +674,23 @@ func TestJiraImportKeepsAPendingLocalClose(t *testing.T) {
 	f.now = f.now.Add(time.Minute)
 	f.tick(t)
 	got := f.jiraIssues(t)["10001"]
-	if got.State != issuestate.Closed || got.Title != "retitled" {
-		t.Errorf("after an import = %+v; want the local close kept and the title taken", got)
+	if got.State != issuestate.Closed || got.Title != iss.Title {
+		t.Errorf("after an import = %+v; want the local close and title kept", got)
+	}
+	if !got.Remote.Note.Changed || got.Remote.Upstream.Title != "retitled" {
+		t.Errorf("note %+v upstream %+v, want the retitle noted", got.Remote.Note, got.Remote.Upstream)
+	}
+	evs, err := f.store.ListEvents(t.Context(), store.EventFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, e := range evs {
+		if e.Type == store.EventIssueUpstreamChanged {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("issue.upstream_changed = %d, want 1", n)
 	}
 }

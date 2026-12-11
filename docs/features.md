@@ -25,7 +25,7 @@ state stay on your machine; vincent provides the control plane around them.
 | Human oversight | Approval gates, mid-run answers where supported, blocked-step recovery, edit-and-retry, ad-hoc repair agents, a chat in a stopped task's worktree, follow-up runs on finished tasks, a notify hook that reaches you with no client open |
 | Visibility | Grouped task board, live output, durable transcripts, metrics, file-grouped diffs, workflow graph |
 | GitHub | Create a task from an issue or a **pull request**, prefilled and editable — a pull-request task runs on that pull request's head branch; issue details in templates; a project's pull requests, each linked to the task whose branch it came from, with that task's own tab carrying its live CI checks; and **open a pull request** for a task — push its branch and create the PR from inside vincent — then merge, close, reopen, comment on or re-run its failed checks from the task's Pull Request tab or the CLI, each written to GitHub only when you ask. No stored credential |
-| Issues | A project's own issues — local, or imported from GitHub or [Jira Cloud](guides/jira.md) — with lanes, a main worktree per issue, side tasks and merge-back; a person's close or reopen written back to the issue's tracker. No stored credential |
+| Issues | A project's own issues — local, or imported from GitHub or [Jira Cloud](guides/jira.md) — with lanes, a main worktree per issue, side tasks and merge-back; an imported issue is a snapshot that lives its own lifecycle, never written back, with an upstream note when its tracker changes it and a re-pull to take the tracker's version. No stored credential |
 | Event triggers | Start or act on tasks from a project's own issue changes, a polled command, GitHub issue and pull-request changes, a signed push, or a cron or interval schedule; off twice by default, proposed paused and restricted, deduplicated and rate-limited, with a delivery ledger and dry runs; built-in workflows that write triggers and never switch one on |
 | Integration | Full CLI, JSON output, stable exit codes, localhost REST API, durable state SSE and live output streams |
 | Operations | A global pause for maintenance — one command or key to pause all work and one to continue it, shown on every TUI screen — automatic usage-limit waits, one-command diagnostics, configuration editing from the TUI and CLI, orphan cleanup, database integrity checks, backup and restore, scheduled backups with retention |
@@ -558,10 +558,11 @@ In detail:
   comment in `$EDITOR`, and the same screens close, reopen and delete them,
   mark finished work ready, and hand ready issues off in a form that asks for
   the workflow and the grant;
-  an imported issue's mirrored fields and its thread, which mirror its tracker's (GitHub or Jira),
-  stay read-only. It is offered whether or not any project uses GitHub. From
+  an imported issue (GitHub or Jira) is edited like any other, and `P`
+  re-pulls it from its tracker while `u` dismisses its upstream note. It is
+  offered whether or not any project uses GitHub. From
   a shell, `vincent issue` lists, shows, files, edits, comments on, closes,
-  reopens and deletes them, and marks an issue's finished work ready (or not)
+  reopens, re-pulls and deletes them, and marks an issue's finished work ready (or not)
   to hand off.
 
   ![The issues board on platform-infra with all four lanes shown: open,
@@ -718,7 +719,7 @@ story, and [Handing work off](guides/handoff.md) what happens once the work
 is done.
 
 ![An issue imported from acme/web#142: its lane, its labels, its Markdown
-description, the two comments mirrored from GitHub, the Main worktree section
+description, the two comments copied from GitHub, the Main worktree section
 naming the task that holds it, waiting at its gate, and the Source section
 naming the GitHub issue and its URL](assets/tui-issue.png)
 
@@ -730,14 +731,23 @@ bound to `none` or `jira`, it imports nothing from GitHub, and its pull
 requests are still linked. Bound to `jira`, it imports the open issues of one
 or more Jira Cloud projects on a site instead, each narrowed by its own
 optional JQL, on [`jira.poll_interval`](reference/configuration.md#jira),
-writes a person's close or reopen back as a
-[workflow transition](reference/api.md#jira-write-back),
 and [`vincent jira status`](reference/cli.md#vincent-jira-status) checks the binding —
 [Jira issue sync](guides/jira.md) tells the whole story. A GitHub issue
 reaches a task the way any issue does: create the task from the imported issue
 with `vincent task add --issue ID`, `issue_id` over the API, or `issue:` in a
 [trigger](guides/triggers.md). A script that holds only the GitHub number finds
 the id with `vincent issue ls --project P --github N`.
+
+An imported issue is vincent's own from the moment it arrives: a snapshot of
+its title, description, labels, state and thread that you and your agents
+edit, close, reopen and comment on freely, and that is **never written back**
+to GitHub or Jira. The sync keeps watching it, and when the tracker closes,
+reopens or edits it, the issue gets an
+[upstream note](guides/issues.md#imported-issues) — the `!` badge, an
+`upstream` line on its page, an `upstream_changed` trigger event — rather
+than a change. Dismiss the note, close the issue yourself, or re-pull to take
+the tracker's title, description, labels and new comments
+(`vincent issue refresh`, `P` in the TUI).
 
 Creating from an imported issue fills in the title — prefixed `#N`, so the
 board row says which issue it is — the body plus a `GitHub issue #N: <url>`
@@ -771,14 +781,13 @@ Vincent stores no credential: it prefers your existing `gh` CLI and falls back t
 `GITHUB_TOKEN`/`GH_TOKEN` from the daemon's environment. For Jira it reads an
 account e-mail and API token from the environment variables named by
 [`jira.user_env` and `jira.token_env`](reference/configuration.md#jira)
-(`JIRA_USER` and `JIRA_API_TOKEN` by default), and stores neither. Of an
-issue, only a person's close or reopen of an imported one is written back to
-the issue's tracker, and the close, reopen or comment of a
-[handoff](guides/handoff.md) you
-[granted](guides/handoff.md#grants-letting-a-handoff-write-to-github-or-jira) it;
-otherwise vincent
-writes to GitHub only when you ask it to open a task's pull request or act on
-one, [below](#open-a-pull-request). When GitHub is unavailable, `vincent doctor`
+(`JIRA_USER` and `JIRA_API_TOKEN` by default), and stores neither. Issue
+sync only reads: nothing about an issue is ever written to GitHub or Jira,
+so a read-only Jira account is enough. vincent writes to GitHub only when you
+ask it to open a task's pull request or act on one,
+[below](#open-a-pull-request), or a [handoff](guides/handoff.md) you
+[granted](guides/handoff.md#grants-letting-a-handoff-write-to-github-or-jira)
+does. When GitHub is unavailable, `vincent doctor`
 reports why and everything else is unaffected. Set `github.enabled: false` in
 `config.yaml` to switch it off entirely, and `jira.enabled: false` for Jira.
 

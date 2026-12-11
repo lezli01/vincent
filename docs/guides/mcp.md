@@ -38,15 +38,13 @@ every human action (`task_cancel`, `task_pause`, `task_approve`, `task_answer`,
 the GitHub reads, the [trigger](triggers.md) reads, `trigger_validate` and both
 dry runs, the [issue](../reference/api.md#issues) routes (`issue_list`,
 `issue_create`, `issue_get`, `issue_patch`, `issue_close`, `issue_reopen`,
-`issue_ready`, `issue_unready`,
+`issue_refresh`, `issue_upstream_dismiss`, `issue_ready`, `issue_unready`,
 `issue_comments`, `issue_comment`, `project_issue_labels`), the issue import status `project_issue_sync_status`, the Jira probe `project_jira`,
 the [handoff](../reference/api.md#handoffs) routes (`handoff_start`,
 `handoff_list`, `handoff_show`, and the item verbs `handoff_deliver`,
 `handoff_return`, `handoff_wait`, `handoff_release` — `handoff_start` is
-grant-less: a grant from an agent is refused `grant_needs_human`, and a
-step's verb that would close, reopen or comment on an imported issue is refused
-`forge_write_needs_human` unless the step is the live handoff's own task and
-its grant names `issue.close` or `issue.comment`; see
+grant-less: a grant from an agent is refused `grant_needs_human`; a verb's
+close and comment stay in vincent, so they need no grant; see
 [Handing work off](handoff.md)),
 and the read-only `health`, `info`, `config_get`, `agent_list`,
 `doctor`, `orphan_list`, `daemon_pause_status`.
@@ -86,24 +84,21 @@ that is supervising it. Those stay CLI-and-curl only. The two
 delete's line: a row a human archived is history nobody else may discard. The
 issue delete joins them: it is permanent, and an imported issue's tombstone
 outlives it. Sync now (`POST /v1/projects/{id}/issues/sync`) stays a human act
-too: it asks the importer to poll early and flushes vincent's pending state
-writes to the remote. Its `GET`, `project_issue_sync_status`, is an ordinary
+too: it asks the importer to poll early, spending the provider's quota on
+demand. Its `GET`, `project_issue_sync_status`, is an ordinary
 tool, and names the bound source in `source` and `provider_name`.
-`issue_close` and `issue_reopen` are tools, but on an issue imported from
-GitHub or Jira they are refused with `forge_write_needs_human`: that issue's
-state is written back to its tracker, and only a person, or a handoff a person
-[granted](../reference/api.md#handoffs) `issue.close`, does that. The same
-refusal meets a `vincent issue` command a workflow step or a chat agent runs,
-which the CLI marks with a header.
-The tool descriptions say "a remote tracker" rather than naming GitHub,
-because they are written once for every provider; the refusal itself names
-the issue's provider (`… may write to GitHub`), and an issue's `source`
-carries its `provider_name` and rendered `ref`.
-`issue_comment` adds a comment as your task (`task N`), or `agent` outside a
-step; on an issue whose remote (GitHub or Jira) is live it is refused with
-`forge_write_needs_human`, because that thread is its tracker's — unless your
-task is a live handoff granted `issue.comment` on that issue, whose comment is
-posted to the issue's tracker.
+
+An imported issue is vincent's own (see
+[Imported issues](issues.md#imported-issues)), so an agent treats it like a
+local one: `issue_patch` edits any field, `issue_close` and `issue_reopen`
+change its state, and `issue_comment` adds a comment as your task
+(`task N`), or `agent` outside a step — all in vincent only. Nothing an
+issue tool does is written to GitHub or Jira, so none needs a grant and none
+is refused `forge_write_needs_human`. When the tracker changed the issue,
+`issue_get` shows it in `source.note`; `issue_refresh` takes the tracker's
+title, description, labels and new comments in (it overwrites local edits
+and never changes the state), and `issue_upstream_dismiss` clears the note.
+An issue's `source` carries its `provider_name` and rendered `ref`.
 The [task import](../reference/api.md#importing-a-task) that undoes one sits
 beside them: it reads a file the caller names and writes rows no agent should
 be able to create.

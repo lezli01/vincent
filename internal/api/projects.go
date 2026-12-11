@@ -193,6 +193,9 @@ func (s *Server) handleProjectCreate(w http.ResponseWriter, r *http.Request) {
 		p.BranchTemplate = tmpl
 	}
 	src, msg := decodeIssueSource(req.IssueSource)
+	if msg == "" {
+		s.warnJiraMapping(req.IssueSource)
+	}
 	if msg != "" {
 		writeError(w, http.StatusBadRequest, CodeValidationFailed, msg)
 		return
@@ -354,6 +357,9 @@ func (s *Server) handleProjectPatch(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.IssueSource.set {
 		src, msg := decodeIssueSource(req.IssueSource.val)
+		if msg == "" {
+			s.warnJiraMapping(req.IssueSource.val)
+		}
 		if req.IssueSource.null {
 			src, msg = store.IssueSource{}, ""
 		}

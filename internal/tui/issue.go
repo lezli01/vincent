@@ -14,7 +14,6 @@ import (
 
 	"github.com/lezli01/vincent/internal/apiclient"
 	"github.com/lezli01/vincent/internal/keymap"
-	"github.com/lezli01/vincent/internal/reasons"
 )
 
 // The issue detail (§15 view 13, task 130.9): one issue in full — its
@@ -275,8 +274,6 @@ func (v *issueView) update(msg tea.Msg) (panel, tea.Cmd) {
 		}
 		v.posting = false
 		if msg.err != nil {
-			// A 409 here is the remote going live between the read that
-			// offered the key and the post (decision 24's mirrored rule).
 			v.status().result("comment on issue #"+strconv.FormatInt(msg.id, 10)+": "+errString(msg.err), true)
 			return v, v.loadCmd()
 		}
@@ -501,6 +498,21 @@ func (v *issueView) updateKey(msg tea.KeyPressMsg) (panel, tea.Cmd) {
 		}
 		v.w.act = act
 		return v, cmd
+	case issueRepullKey:
+		act, note := newIssueRepull(v.client, v.issue)
+		if note != "" {
+			v.status().note(note, true)
+		}
+		v.w.form, v.w.act = nil, act
+		return v, nil
+	case issueDismissKey:
+		act, note := newIssueDismiss(v.client, v.issue)
+		if note != "" {
+			v.status().note(note, true)
+			return v, nil
+		}
+		v.w.form, v.w.act = nil, act
+		return v, act.run()
 	}
 	return v, nil
 }
@@ -650,19 +662,17 @@ func (v *issueView) updateClick(msg tea.MouseClickMsg) {
 	}
 }
 
-// commentable reports whether the issue takes a local comment, as the daemon
-// says (task 130 decision 24.3): a live GitHub remote refuses one, a local
-// issue or a moved or missing remote takes one. It is not whether the body
-// is editable — a lost remote keeps the body sync's but gives the thread back.
-func (v *issueView) commentable() bool {
-	return v.loaded && v.issue.Commentable
-}
-
-// liveBindings withholds `W` where the daemon would refuse the comment,
-// `enter` where there is no row to open and `o` where there is no page.
+// liveBindings withholds `W` until the issue is read — every issue takes a
+// local comment, an imported one too (task 172 decision 1) — `enter` where
+// there is no row to open, `o` where there is no page, and `P` and `u`
+// where there is no tracker to re-pull from or no note to dismiss.
 func (v *issueView) liveBindings(rows []binding) []binding {
+	withheldKey := map[string]bool{
+		issueRepullKey:  !v.loaded || !repullable(v.issue),
+		issueDismissKey: !v.loaded || upstreamNoteText(v.issue) == "",
+	}
 	withheld := map[keymap.Op]bool{
-		keymap.Comment: !v.commentable(),
+		keymap.Comment: !v.loaded,
 		keymap.OpenRow: len(v.selectRows()) == 0 || !v.visible(v.cursor),
 		keymap.Browser: issueURL(v.issue) == "",
 		keymap.Ready:   !v.loaded || !readyApplies(v.issue),
@@ -670,7 +680,11 @@ func (v *issueView) liveBindings(rows []binding) []binding {
 	}
 	out := make([]binding, 0, len(rows))
 	for _, b := range rows {
-		if b.context != ctxIssue || b.op == "" || !withheld[b.op] {
+		if b.context != ctxIssue {
+			out = append(out, b)
+			continue
+		}
+		if b.op == "" && !withheldKey[b.key] || b.op != "" && !withheld[b.op] {
 			out = append(out, b)
 		}
 	}
@@ -680,12 +694,7 @@ func (v *issueView) liveBindings(rows []binding) []binding {
 // openComment hands an empty draft to $EDITOR, the helper the issue form's
 // description uses (130.12).
 func (v *issueView) openComment() tea.Cmd {
-	if !v.commentable() {
-		p := issueProvider(&v.issue)
-		v.status().note("this issue is mirrored from "+p+" — comment there; vincent never posts to "+p, true)
-		return nil
-	}
-	if v.posting {
+	if !v.loaded || v.posting {
 		return nil
 	}
 	id := v.id
@@ -1036,20 +1045,6 @@ func factLines(label, value string, width int) []string {
 	return out
 }
 
-// issueSyncFact is the sync fact: the state, when it last synced, and why
-// it stands where it does, worded by internal/reasons where it knows the
-// reason and as the reason token otherwise — never raw stderr.
-func issueSyncFact(s *apiclient.IssueSync) string {
-	out := strings.ReplaceAll(firstNonEmpty(s.State, "unknown"), "_", " ")
-	if s.LastSyncedAt != nil {
-		out += " · last synced " + s.LastSyncedAt.Local().Format("2006-01-02 15:04")
-	}
-	if s.Reason != "" {
-		out += " · " + reasons.Explain(s.Reason).Title
-	}
-	return out
-}
-
 // fitTitle shortens a row's title so the role and state after it are never
 // the part that is cut: a task row stays one line.
 func fitTitle(title string, room int) string {
@@ -1105,8 +1100,8 @@ func (v *issueView) pageLines(width int) (lines []string) {
 		if badge := issueSourceBadge(iss); badge != "" {
 			facts = append(facts, [2]string{"source", badge})
 		}
-		if iss.Sync != nil {
-			facts = append(facts, [2]string{"sync", issueSyncFact(iss.Sync)})
+		if note := upstreamNoteText(iss); note != "" {
+			facts = append(facts, [2]string{"upstream", note})
 		}
 		for _, f := range facts {
 			lines = append(lines, factLines(f[0], f[1], width)...)
@@ -1177,7 +1172,7 @@ func (v *issueView) pageLines(width int) (lines []string) {
 }
 
 // threadLines is the Comments section: oldest first, each headed by its
-// author and time, with a mirrored comment marked as its provider's. Called inside
+// author and time, with a comment copied from the tracker marked as its provider's. Called inside
 // pageLines' render pass, so the bodies share the description's cache.
 func (v *issueView) threadLines(width int) []string {
 	lines := []string{"", v.sectionHead("◌", "Comments") + styleDim.Render("  "+plural(len(v.comments), "comment", "comments"))}
@@ -1185,12 +1180,9 @@ func (v *issueView) threadLines(width int) []string {
 		return append(lines, styled(wrapText("⚠ could not read the comments: "+errString(v.commentsErr), width, hanging("  ")), styleBad)...)
 	}
 	if len(v.comments) == 0 {
-		if v.commentable() {
-			return append(lines, styleDim.Render("  no comment yet · "+opKey(keymap.Comment)+" writes one"))
-		}
-		return append(lines, styleDim.Render("  no comment yet"))
+		return append(lines, styleDim.Render("  no comment yet · "+opKey(keymap.Comment)+" writes one"))
 	}
-	// A mirrored comment is tagged with its provider's id (`github`), the
+	// A comment copied from the tracker is tagged with its provider's id (`github`), the
 	// spelling the Source section's provider row uses.
 	remoteTag := "remote"
 	if src := v.issue.Source; src != nil && src.Provider != "" {

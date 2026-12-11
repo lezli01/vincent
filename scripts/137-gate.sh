@@ -6,13 +6,15 @@
 #    1. claim exclusivity: two handoffs racing for one hand_off issue — one
 #       201 and one 409 issue_not_eligible, one live item, and no task made
 #       by the loser
-#    2. the grant: an ungranted handoff task's `vincent issue close` and
-#       `vincent github pr merge` are refused forge_write_needs_human with
-#       nothing sent to `gh`; granted issue.close and pull.merge, both
-#       succeed, the close attributed to the handoff and written back once,
-#       and `gh pr merge` called once
-#    3. `wait` resolved by a sync close: the item outlives its task with the
-#       claim held, and a close imported from GitHub records it delivered
+#    2. the grant: an ungranted handoff task's `vincent github pr merge` is
+#       refused forge_write_needs_human with nothing sent to `gh`; granted
+#       pull.merge it succeeds and `gh pr merge` is called once, while its
+#       `vincent issue close` of the imported issue needs no grant, is the
+#       agent's own and reaches GitHub not at all (task 172); a retired
+#       issue.close in the grant is accepted and dropped
+#    3. `wait`: the item outlives its task with the claim held; a close on
+#       GitHub only notes the issue (task 172) and leaves the item waiting,
+#       and the local close records it delivered
 #    4. `return` with a follow-up: the claim released, readiness withdrawn,
 #       the issue back in_progress, and the prompt run as a follow-up on the
 #       issue's main task
@@ -156,14 +158,6 @@ steps:
   - id: hold
     type: manual
     instructions: The gate acts on this handoff from outside.
-YAML
-  cat > "$d/close.yaml" <<'YAML'
-name: close
-role: handoff
-steps:
-  - id: close
-    type: command
-    run: vincent issue close {{ (index .Handoff.Items 0).Issue.Number }}
 YAML
   # A merge is pinned to the head of fakegh's one pull request, #412.
   cat > "$d/merge.yaml" <<'YAML'
@@ -433,36 +427,32 @@ if run_scenario 2; then
     wait_for 30 "handoff $(jq -r .id <<<"$h") to settle" handoff_state_is "$(jq -r .id <<<"$h")" settled
   }
   : > "$GH_ARGV"
-  refused close
   refused merge
-  field_is "$one" .state open || fail "an ungranted close closed issue $one"
-  sleep 3 # a few sync ticks: no write follows a refusal
-  [[ "$(patches_for 1)" == "0" ]] || fail "an ungranted close reached GitHub: $(gh_calls)"
   [[ "$(calls_matching '^pr merge ')" == "0" ]] || fail "an ungranted merge reached GitHub: $(gh_calls)"
 
-  # Granted, by a human, through the CLI: the same writes are made.
+  # Granted, by a human, through the CLI: the merge is made. The retired
+  # issue.close is accepted and dropped (task 172 decision 16), and the
+  # close needs no grant: it is the agent's own, and stays here.
   out="$("$VINCENT" handoff start "$one" --project "$PID" --workflow land \
     --grant issue.close --grant pull.merge --json)" || fail "vincent handoff start exited non-zero: $out"
-  hid="$(jq -r .id <<<"$out")"
   tid="$(jq -r .task_id <<<"$out")"
-  [[ "$(jq -r '.grant | sort | join(",")' <<<"$out")" == "issue.close,pull.merge" ]] \
+  [[ "$(jq -r '.grant | sort | join(",")' <<<"$out")" == "pull.merge" ]] \
     || fail "the handoff's grant is $(jq -c .grant <<<"$out")"
   wait_for 60 "granted handoff task $tid to finish" task_state_is "$tid" "done"
-  field_is "$one" .state closed || fail "the granted close left issue $one $(issue_field "$one" .state)"
-  wait_for 30 "#1's write-back" corpus_is 1 closed
-  wait_for 30 "issue $one to say synced" field_is "$one" .sync.state synced
-  sleep 3 # a few more ticks: the write is not repeated
-  [[ "$(patches_for 1)" == "1" ]] || fail "#1 was PATCHed $(patches_for 1) times, want 1: $(gh_calls)"
+  field_is "$one" .state closed || fail "the handoff's close left issue $one $(issue_field "$one" .state)"
+  sleep 3 # a few sync ticks: nothing is written back
+  [[ "$(patches_for 1)" == "0" ]] || fail "#1 was written to GitHub: $(gh_calls)"
+  corpus_is 1 open || fail "#1 on GitHub is $(corpus_state 1), want it untouched"
   [[ "$(calls_matching '^pr merge 412 ')" == "1" ]] || fail "gh pr merge was not called once: $(gh_calls)"
   events="$(state_events_for "$one")"
-  [[ "$events" == "handoff $hid" ]] || fail "issue $one's state events say [$events], want [handoff $hid]"
+  [[ "$events" == "agent " ]] || fail "issue $one's state events say [$events], want [agent ]"
 
   daemon_down
 fi
 
 # --------------------------------------------------------------- scenario 3
 if run_scenario 3; then
-  echo "== scenario 3: wait, resolved by a close imported from GitHub"
+  echo "== scenario 3: wait, untouched by GitHub, resolved by the local close"
   scenario_dirs s3
   seed_corpus 1
   daemon_up
@@ -482,10 +472,14 @@ if run_scenario 3; then
   expect_conflict "$out" issue_not_eligible
 
   corpus_close 1
-  wait_for 30 "the item to be delivered by sync" item_is "$hid" "$one" .outcome delivered
-  item_is "$hid" "$one" .outcome_by sync || fail "the delivery was recorded by $(item_of "$hid" "$one" .outcome_by)"
+  wait_for 30 "issue $one's upstream note" field_is "$one" '.source.note.state // ""' closed
+  field_is "$one" .state open || fail "issue $one is $(issue_field "$one" .state) after GitHub closed it"
+  item_is "$hid" "$one" .outcome waiting || fail "a close on GitHub resolved the item $(item_of "$hid" "$one" .outcome)"
+
+  api POST "/issues/$one/close" '{"reason": "completed"}' > /dev/null
+  wait_for 30 "the item to be delivered" item_is "$hid" "$one" .outcome delivered
+  item_is "$hid" "$one" .outcome_by human || fail "the delivery was recorded by $(item_of "$hid" "$one" .outcome_by)"
   handoff_state_is "$hid" settled || fail "handoff $hid is $(handoff_get "$hid" | jq -r .state), want settled"
-  field_is "$one" .state closed || fail "issue $one is $(issue_field "$one" .state) after GitHub closed it"
 
   daemon_down
 fi

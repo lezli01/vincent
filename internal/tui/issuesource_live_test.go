@@ -13,7 +13,7 @@ import (
 
 // Task 142.8 against the real API handlers: a provider other than GitHub
 // needs no client change. A Jira issue's badge is the key the daemon
-// rendered, its state-change note names Jira, and a list mixing it with a
+// rendered, its re-pull question names Jira, and a list mixing it with a
 // GitHub issue never collapses a row to gh#N.
 func TestJiraIssueSourceAgainstTheRealAPI(t *testing.T) {
 	h := newNewTaskLiveHarness(t)
@@ -42,9 +42,9 @@ func TestJiraIssueSourceAgainstTheRealAPI(t *testing.T) {
 			t.Errorf("%d columns: the Jira card is not badged PROJ-12:\n%s", width, line)
 		}
 	}
-	a := &issueAction{issue: jira, action: issueActClose}
-	if note := strings.Join(a.confirmText(), "\n"); !strings.Contains(note, "written to Jira too") || strings.Contains(note, "GitHub") {
-		t.Errorf("the close note does not name Jira:\n%s", note)
+	a := &issueAction{issue: jira, action: issueActRepull}
+	if note := strings.Join(a.confirmText(), "\n"); !strings.Contains(note, "from Jira?") || strings.Contains(note, "GitHub") {
+		t.Errorf("the re-pull question does not name Jira:\n%s", note)
 	}
 
 	upsert(store.RemoteIssue{

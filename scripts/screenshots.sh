@@ -537,13 +537,13 @@ EOF
 
   # The Jira half (task 142.20): cmd/fakejira's corpus for the mobile-app
   # project, bound to its MOB project at the end of the seed. What
-  # tui-issue-jira is a picture of: MOB-7, a Bug with labels and a mirrored
+  # tui-issue-jira is a picture of: MOB-7, a Bug with labels and a copied
   # two-comment thread, whose third comment is restricted to a role and so is
   # never imported (§5.6) — the shot shows the thread without it. A Story and
   # a Task beside it, so the list has one of each issue type; and MOB-4, open
   # here and closed in the fake after the import as Won't Do, because the
   # initial import asks only for issues not yet done — it is how the project
-  # has an issue closed `not_planned` by sync.
+  # has an issue that stays open here with an upstream note (task 172).
   cat > "$SHOTS/jira-corpus.json" <<'EOF'
 {
   "site": {
@@ -1518,8 +1518,8 @@ EOF
   # project, task and issue keeps the id the other shots show. Bound at
   # creation to the fake's MOB project; the sync is asked for rather than
   # waited out, and the wait is for MOB-7's two public comments, which the
-  # same pass mirrors after the issues. Then MOB-4 is closed in the fake as
-  # Won't Do, and the next poll closes it here as not planned.
+  # same pass copies after the issues. Then MOB-4 is closed in the fake as
+  # Won't Do, and the next poll notes it here, leaving it open (task 172).
   say "jira project"
   local p_mob
   p_mob="$(api POST /projects "$(jq -cn --arg p "$REPOS/mobile-app" --arg s "$JBASE" \
@@ -1545,11 +1545,11 @@ EOF
   [[ "${out##*$'\n'}" == 2* ]] || fail "closing MOB-4 in the fake -> ${out##*$'\n'}: ${out%$'\n'*}"
   local mob4=""
   for (( i = 0; i < 120; i++ )); do
-    mob4="$(api GET "/issues?project_id=$p_mob&source=jira" | jq -r '.[] | select(.source.key == "MOB-4") | "\(.state)/\(.close_reason)"')"
-    [[ "$mob4" == "closed/not_planned" ]] && break
+    mob4="$(api GET "/issues?project_id=$p_mob&source=jira" | jq -r '.[] | select(.source.key == "MOB-4") | "\(.state)/\(.source.note.state // "")"')"
+    [[ "$mob4" == "open/closed" ]] && break
     sleep 0.5
   done
-  [[ "$mob4" == "closed/not_planned" ]] || fail "MOB-4 never closed here as not planned (last: ${mob4:-none})"
+  [[ "$mob4" == "open/closed" ]] || fail "MOB-4 never carried an upstream close note here (last: ${mob4:-none})"
 
   sleep 6
   say "seeded — $(api GET /tasks | jq 'length') tasks and $(api GET /chats | jq '.chats | length') chats across $(api GET /projects | jq 'length') projects"

@@ -123,14 +123,13 @@ type Rebind struct {
 
 // UpdateProjectRebind is UpdateProject that, when rebind is non-nil, also
 // rebinds the project's issue source in the same transaction (task 142.6
-// decision 4): every live remote of rebind.OldProvider whose issue still
-// exists is marked missing — which also stops the outbox writing to it,
-// since it reads live remotes only — and the project's issue_sync_state row
+// decision 4, task 172 decision 14): every live remote of
+// rebind.OldProvider whose issue still exists is marked unbound — no longer
+// watched, and not re-pulled from — and the project's issue_sync_state row
 // is deleted, so the next sync of whatever the project is now bound to
 // starts from nothing. Each issue touched announces issue.updated {changed:
-// ["remote_status"]} by sync, as the sweep does. No issue is deleted;
-// binding back re-imports, which matches on the remote key and resets the
-// status to live.
+// ["remote_status"]} by sync. No issue is deleted or changed; binding back
+// sees the key again, which resets the status to live.
 //
 // A rebind takes the project's issue-source gate for its transaction,
 // cancelling an importer pass in flight and waiting for it to stop, so the
@@ -219,7 +218,7 @@ func liveRemotesTx(ctx context.Context, tx *sql.Tx, projectID int64, provider st
 }
 
 // rebindIssueSourceTx is the store half of a rebind: it marks the abandoned
-// provider's live remotes missing — all but rebind.KeepRepos' — and drops
+// provider's live remotes unbound — all but rebind.KeepRepos' — and drops
 // the sync row, returning one issue.updated event per issue it touched.
 func rebindIssueSourceTx(ctx context.Context, tx *sql.Tx, projectID int64, rebind Rebind) ([]*Event, error) {
 	var evs []*Event
@@ -230,8 +229,8 @@ func rebindIssueSourceTx(ctx context.Context, tx *sql.Tx, projectID int64, rebin
 		}
 		for i, rid := range remoteIDs {
 			if _, err := tx.ExecContext(ctx, `UPDATE issue_remotes SET remote_status = ? WHERE id = ?`,
-				RemoteStatusMissing, rid); err != nil {
-				return nil, fmt.Errorf("mark remote missing: %w", err)
+				RemoteStatusUnbound, rid); err != nil {
+				return nil, fmt.Errorf("mark remote unbound: %w", err)
 			}
 			ev, err := issueEvent(EventIssueUpdated, projectID, issueIDs[i], issuestate.Sync,
 				map[string]any{"changed": []string{"remote_status"}})

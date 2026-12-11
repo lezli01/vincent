@@ -1,61 +1,47 @@
 package daemon
 
 import (
-	"log/slog"
-	"time"
-
+	"github.com/lezli01/vincent/internal/api"
 	"github.com/lezli01/vincent/internal/config"
 	"github.com/lezli01/vincent/internal/github"
 	"github.com/lezli01/vincent/internal/issuesource"
-	"github.com/lezli01/vincent/internal/store"
 )
 
-// The daemon's issue sources (task 142.4): where the importer and the
-// write-back drain are handed the providers they talk to. issuesync.go and
-// issueoutbox.go never name a provider's client themselves.
-//
-// The drain's registry is keyed by provider (task 142.7), and each
-// provider's rows drain under that provider's own gates: a Jira row is never
-// sent under GitHub's switches, and a GitHub row is never held by
-// `jira.enabled: false`.
+// The daemon's issue sources (task 142.4) outside the importer: the
+// per-provider registry a re-pull reads through (task 172 decision 10,
+// POST /v1/issues/{id}/refresh). The importer is handed its sources
+// directly (issuesyncer.go). Nothing here writes to a provider: since task
+// 172 nothing does.
 
-// NewIssueOutbox builds the drain. It performs no I/O.
-func NewIssueOutbox(st *store.Store, cfg func() config.Config, client *github.Client, logger *slog.Logger) *IssueOutbox {
-	o := &IssueOutbox{
-		store: st, cfg: cfg, logger: logger,
-		now: time.Now, sleep: sleepCtx,
-		wake: make(chan struct{}, 1),
-	}
+// The reasons a provider's source is not available, as the re-pull's
+// source_unavailable reports them in details.why.
+const (
+	sourceReasonDisabled = "disabled"
+	sourceReasonNoClient = "no_client"
+)
+
+// issueSources is the registry: each provider's source, available exactly
+// when that provider's importer gates are open — its enabled switch and
+// poll_interval — and a source is wired. A provider it does not know is
+// no_client. jira may be nil (no Jira client wired).
+func issueSources(cfg func() config.Config, client *github.Client, jira issuesource.Source) api.IssueSourceFunc {
+	var gh issuesource.Source
 	if client != nil {
-		// The outbox addresses each row by its remote and binds nothing,
-		// so the source takes no git runner.
-		o.gh = issuesource.NewGitHub(client, nil)
+		// A re-pull addresses its row by the remote (or, for Jira, through
+		// the project) and binds no origin, so the source takes no git
+		// runner.
+		gh = issuesource.NewGitHub(client, nil)
 	}
-	o.sources = o.byProvider
-	return o
-}
-
-// WithJiraSource wires the Jira rows' source (task 142.13, #909); without
-// one every Jira row waits with no_client while Jira is switched on.
-func (o *IssueOutbox) WithJiraSource(src issuesource.Source) *IssueOutbox {
-	o.jira = src
-	return o
-}
-
-// byProvider is the default registry: each provider's source, enabled
-// exactly when that provider's importer gates are open — its enabled
-// switch and poll_interval, and a source wired. Jira writes back too
-// (issueprovider.WritesBack, task 142.5) through the source the daemon
-// wires (#909); a provider it does not know waits with no_client.
-func (o *IssueOutbox) byProvider(provider string) (issuesource.Source, string) {
-	cfg := o.cfg()
-	switch provider {
-	case issuesource.ProviderGitHub:
-		return gated(cfg.GitHub.Polls(), o.gh)
-	case issuesource.ProviderJira:
-		return gated(cfg.Jira.Polls(), o.jira)
+	return func(provider string) (issuesource.Source, string) {
+		c := cfg()
+		switch provider {
+		case issuesource.ProviderGitHub:
+			return gated(c.GitHub.Polls(), gh)
+		case issuesource.ProviderJira:
+			return gated(c.Jira.Polls(), jira)
+		}
+		return nil, sourceReasonNoClient
 	}
-	return nil, outboxReasonNoClient
 }
 
 // gated is one provider's entry: disabled when its switches are off,
@@ -63,9 +49,9 @@ func (o *IssueOutbox) byProvider(provider string) (issuesource.Source, string) {
 func gated(polls bool, src issuesource.Source) (issuesource.Source, string) {
 	switch {
 	case !polls:
-		return nil, outboxReasonDisabled
+		return nil, sourceReasonDisabled
 	case src == nil:
-		return nil, outboxReasonNoClient
+		return nil, sourceReasonNoClient
 	}
 	return src, ""
 }

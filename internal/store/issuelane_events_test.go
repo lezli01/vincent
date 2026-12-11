@@ -264,11 +264,11 @@ func TestIssueCloseAndReopenAnnounceLaneMoves(t *testing.T) {
 	}
 }
 
-// TestImportRefreshAnnouncesLaneMoves: a sync refresh that closes or
-// reopens an imported issue writes the lane event after issue.updated; one
-// that changes only the title writes none; creating an issue, even closed,
-// writes none (decisions 4, 5).
-func TestImportRefreshAnnouncesLaneMoves(t *testing.T) {
+// TestImportObservationMovesNoLane: importing an issue, even closed, writes
+// no lane event (decisions 4, 5), and since task 172 neither does an
+// upstream edit, close or reopen — the local issue does not move, so only
+// issue.upstream_changed is written. A local close still moves the lane.
+func TestImportObservationMovesNoLane(t *testing.T) {
 	s := openTest(t)
 	p := testProject(t, s, "p1")
 	w := watchEvents(s)
@@ -290,9 +290,13 @@ func TestImportRefreshAnnouncesLaneMoves(t *testing.T) {
 
 	in.State = issuestate.Closed
 	mustUpsertRemote(t, s, in)
-	wantLaneMove(t, s, w.take(), EventIssueUpdated, iss.ID, issuestate.LaneOpen, issuestate.LaneDone, 0, issuestate.Sync)
+	if evs := w.take(); len(evs) != 1 || evs[0].Type != EventIssueUpstreamChanged {
+		t.Fatalf("an upstream close published %v, want only %s", eventTypes(evs), EventIssueUpstreamChanged)
+	}
 
-	in.State = issuestate.Open
-	mustUpsertRemote(t, s, in)
-	wantLaneMove(t, s, w.take(), EventIssueUpdated, iss.ID, issuestate.LaneDone, issuestate.LaneOpen, 0, issuestate.Sync)
+	mustTransition(t, s, iss.ID, issuestate.Close, issuestate.Completed, issuestate.Human)
+	evs := w.take()
+	if len(evs) < 2 || laneChanges(evs) == nil {
+		t.Fatalf("a local close published %v, want a lane move", eventTypes(evs))
+	}
 }

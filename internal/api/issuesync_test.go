@@ -137,13 +137,6 @@ func TestIssueSourceCarriesSyncFields(t *testing.T) {
 	if got.Source == nil || got.Source.LastSyncedAt == nil || got.Source.Status != "" {
 		t.Fatalf("live source = %+v", got.Source)
 	}
-	if err := h.st.SetIssueRemoteStatus(ctx, h.pid, "github", "I_9", store.RemoteStatusMissing, ""); err != nil {
-		t.Fatalf("SetIssueRemoteStatus: %v", err)
-	}
-	got = h.must(t, http.StatusOK, http.MethodGet, path, nil)
-	if got.Source == nil || got.Source.Status != store.RemoteStatusMissing {
-		t.Errorf("missing source = %+v", got.Source)
-	}
 }
 
 func TestDoctorReportsIssueSync(t *testing.T) {

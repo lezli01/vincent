@@ -8,6 +8,10 @@ The scripted half is [`scripts/137-gate.sh`](../../scripts/137-gate.sh). It
 is task-numbered rather than `mN` because this is not a §19 milestone, like
 the 130 gate.
 
+**Amended 2026-12-11 (task 172):** issue writes no longer reach GitHub and
+need no grant, so scenario 2 proves the grant on the merge alone, and a
+close on GitHub no longer resolves a `waiting` item (scenario 3).
+
 ```sh
 ./scripts/137-gate.sh                            # all seven scenarios
 VINCENT_GATE_SCENARIO=2 ./scripts/137-gate.sh    # one, for debugging
@@ -48,21 +52,21 @@ A handoff task that must stay live waits on a `manual` step (`hold`).
    claims the issue, its item unresolved, and the project gained one task.
 2. **The grant.** The delivering task has fakegh's #412 linked with
    `vincent github pr link`. An ungranted handoff whose step runs
-   `vincent issue close` on its item, and another whose step runs
-   `vincent github pr merge --task` on the item's delivering task, each
-   block with the step `failed` and are cancelled. The issue stays open, and
-   after a few sync ticks the argv log has no `PATCH` of #1 and no
+   `vincent github pr merge --task` on the item's delivering task blocks
+   with the step `failed` and is cancelled; the argv log has no
    `pr merge`. Then `vincent handoff start --grant issue.close --grant
-   pull.merge` runs both steps to `done`: the issue is closed, written back
-   to the corpus with exactly one `PATCH`, `gh pr merge 412` was called once,
-   and the issue's one `issue.state_changed` event says `by: handoff` with
-   the handoff's id.
-3. **`wait` resolved by a sync close.** A step runs `vincent handoff wait`;
+   pull.merge` answers with the grant `pull.merge` alone — the retired
+   `issue.close` is dropped — and runs both its steps to `done`:
+   `gh pr merge 412` was called once, and `vincent issue close` closed the
+   imported issue here, as the step's agent (one `issue.state_changed`,
+   `by: agent`), with no `PATCH` and the corpus untouched.
+3. **`wait`, untouched by GitHub.** A step runs `vincent handoff wait`;
    the handoff task finishes `done`, the item is `waiting` (by `handoff`),
    the handoff is `waiting`, and a new handoff over the issue is refused
    `issue_not_eligible`. The gate closes #1 in the corpus; the next import
-   records the item `delivered` by `sync`, the handoff `settled`, the issue
-   closed.
+   raises the issue's upstream note and leaves it open and the item
+   `waiting`. Closing the issue here records the item `delivered` by
+   `human` and the handoff `settled`.
 4. **`return` queues a follow-up.** `vincent handoff return --follow-up
    PROMPT --paused` on a live handoff: the item is `returned`, the handoff
    still `live`, the issue in `in_progress` with its delivery no longer

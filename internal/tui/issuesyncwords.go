@@ -49,8 +49,8 @@ func syncReason(reason string) string {
 }
 
 // syncSummary is the issue source's health for the board's summary edge:
-// where it imports from, when it last did, and the write-backs that are
-// waiting, failed or conflicted. Empty for a project with no source.
+// where it imports from and when it last did. Empty for a project with no
+// source.
 func syncSummary(s apiclient.IssueSyncStatus, now time.Time) (text string, bad bool) {
 	if noSyncPass(s) {
 		return "", false
@@ -67,17 +67,6 @@ func syncSummary(s apiclient.IssueSyncStatus, now time.Time) (text string, bad b
 	case s.LastSyncedAt != nil:
 		parts = append(parts, "synced "+syncAgo(now, *s.LastSyncedAt))
 	}
-	if n := s.WritesFailed; n > 0 {
-		parts = append(parts, fmt.Sprintf("%d write-back failed", n))
-		bad = true
-	}
-	if n := s.WritesConflict; n > 0 {
-		parts = append(parts, fmt.Sprintf("%d write-back conflicted", n))
-		bad = true
-	}
-	if n := s.WritesPending; n > 0 {
-		parts = append(parts, fmt.Sprintf("%d write-back pending", n))
-	}
 	return strings.Join(parts, " · "), bad
 }
 
@@ -85,7 +74,7 @@ func syncSummary(s apiclient.IssueSyncStatus, now time.Time) (text string, bad b
 // not a failure (#1148): the provider's `enabled: false` (github_disabled,
 // or Jira's provider-neutral disabled) and its `poll_interval: 0`. The API
 // derives all three from config.yaml (internal/api/issuesync.go), so the
-// edge says them in its plain tone; a failed write-back still turns it red.
+// edge says them in its plain tone.
 func syncSwitchedOff(reason string) bool {
 	switch reason {
 	case "github_disabled", "disabled", "poll_disabled":
@@ -117,11 +106,7 @@ func syncOutcome(s apiclient.IssueSyncStatus, asked time.Time) (note string, bad
 	source := firstNonEmpty(s.Source, s.Repo, s.ProviderName, s.Provider)
 	switch {
 	case s.LastSyncedAt != nil && !s.LastSyncedAt.Before(asked):
-		note = "synced from " + source
-		if n := s.WritesFailed + s.WritesConflict; n > 0 {
-			return note + fmt.Sprintf(" · %d write-back need attention", n), true, true
-		}
-		return note, false, true
+		return "synced from " + source, false, true
 	case !s.OK && s.Reason != "" && s.Reason != "pending":
 		return "the sync from " + source + " did not finish: " + syncReason(s.Reason), true, true
 	}

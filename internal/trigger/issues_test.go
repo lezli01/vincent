@@ -200,25 +200,26 @@ func TestIssuesSyncTrust(t *testing.T) {
 	}
 }
 
-// TestIssuesSyncLabelFiresOnce: an imported issue's label change arrives by
-// sync and fires once, with the delta the refresh recorded.
-func TestIssuesSyncLabelFiresOnce(t *testing.T) {
+// TestUpstreamLabelChangeFiresUpstreamChanged: an imported issue relabelled
+// on its tracker is not relabelled here (task 172 decision 2), so a labeled
+// trigger fires nothing; an upstream_changed one fires once, by sync.
+func TestUpstreamLabelChangeFiresUpstreamChanged(t *testing.T) {
 	h := newHarness(t)
 	ctx := t.Context()
 	iss := h.remoteIssue("NODE_1", "outsider", 7, []string{"a"})
 	h.write("lbl", issuesDoc("lbl", "match:\n  action: labeled\n"))
+	h.write("up", issuesDoc("up", "match:\n  action: upstream_changed\nallowed_actors: [outsider]\n"))
 	h.m.pollIssues(ctx)
 	h.remoteIssue("NODE_1", "outsider", 7, []string{"a", "ready"})
 	h.m.pollIssues(ctx)
-	rows := h.ledger("lbl")
+	if rows := h.ledger("lbl"); len(rows) != 0 {
+		t.Fatalf("labeled ledger = %+v, want nothing", rows)
+	}
+	rows := h.ledger("up")
 	if len(rows) != 1 || rows[0].Outcome != store.DeliveryFired {
-		t.Fatalf("ledger = %+v", rows)
+		t.Fatalf("upstream_changed ledger = %+v", rows)
 	}
-	j, err := h.m.Test(ctx, "lbl", Event{"id": "z", "action": "labeled", "by": "sync", "labels": []any{"ready"}})
-	if err != nil || !j.Matched {
-		t.Errorf("Test = %+v, %v", j, err)
-	}
-	if reqs := h.api.requests(); len(reqs) != 1 || reqs[0].body.Title != "labeled "+itoa(iss.ID)+" by sync" {
+	if reqs := h.api.requests(); len(reqs) != 1 || reqs[0].body.Title != "upstream_changed "+itoa(iss.ID)+" by sync" {
 		t.Errorf("replays = %+v", reqs)
 	}
 }

@@ -27,7 +27,7 @@ func longLocalIssue() *issueView {
 	for i := 1; i <= 40; i++ {
 		fmt.Fprintf(&b, "para%02d of the description.\n\n", i)
 	}
-	v.issue = apiclient.Issue{ID: 9, ProjectID: 1, Title: "Long one", State: "open", Body: b.String(), Commentable: true}
+	v.issue = apiclient.Issue{ID: 9, ProjectID: 1, Title: "Long one", State: "open", Body: b.String()}
 	v.loaded = true
 	return v
 }
@@ -220,9 +220,10 @@ func TestIssueDetailRebindingAScrollKeyWins(t *testing.T) {
 		t.Errorf("g bound to delete still scrolled, to %d", v.scroll)
 	}
 	v.w.act = nil
-	v.updateKey(key("G"))
-	if !strings.Contains(v.status().text, "comment there") {
-		t.Errorf("G bound to comment did not reach the comment action; note %q", v.status().text)
+	opened := false
+	v.w.exec = fakeExec(t, func(string) error { opened = true; return nil }, nil)
+	if _, cmd := v.updateKey(key("G")); cmd == nil || !opened {
+		t.Errorf("G bound to comment did not reach the comment action (cmd %v, editor %v)", cmd != nil, opened)
 	}
 	if v.scroll != 3 {
 		t.Errorf("G bound to comment still scrolled, to %d", v.scroll)

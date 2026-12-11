@@ -7,7 +7,7 @@ import (
 )
 
 // The optional capabilities a Jira source brings to the importer (task
-// 142.12, issue #908). Like RepoCommentLister and PlaceholderAdopter they
+// 142.12, issue #908). Like PlaceholderAdopter they
 // are found by type assertion; a source without one is served by the
 // importer's general path, so GitHub's behaviour is untouched.
 
@@ -57,20 +57,10 @@ type BindingResolver interface {
 
 // ProjectLocator is a source whose rows cannot be addressed from the row
 // alone (Jira: the site and credentials are the project's binding, not the
-// row's). The write-back drain binds such a source's rows through their
-// project with LocateIn instead of Locate (task 142.13).
+// row's). A re-pull binds such a source's rows through their project with
+// LocateIn instead of Locate (task 172 decision 10).
 type ProjectLocator interface {
-	// LocateIn is the binding rem is written through, from project; ok is
+	// LocateIn is the binding rem is read through, from project; ok is
 	// false when project no longer binds the place rem was imported from.
 	LocateIn(ctx context.Context, project store.Project, rem store.IssueRemote) (b Binding, ok bool)
-}
-
-// LaggingLister is a source whose listing may trail its own writes (Jira's
-// search index, task 142.13 decision 1). Before adopting a listed state that
-// differs from the local one on an issue whose newest state write is done,
-// the importer confirms it with a consistent read by id and adopts only
-// what that read reports. ListingMayLag is the marker and reports true.
-// GitHub's listing is consistent, so it does not implement it.
-type LaggingLister interface {
-	ListingMayLag() bool
 }

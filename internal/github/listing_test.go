@@ -178,46 +178,6 @@ func TestListIssuesSinceSinglePageETag(t *testing.T) {
 	}
 }
 
-func TestListIssueCommentsLegsAgree(t *testing.T) {
-	corpus := writeCorpus(t, []map[string]any{
-		{
-			"id": 1, "node_id": "I_1", "number": 1, "title": "one", "state": "open",
-			"created_at": "2026-09-01T00:00:00Z", "updated_at": "2026-09-01T00:00:00Z",
-		},
-		{
-			"id": 101, "node_id": "IC_101", "issue_url": "https://api.github.com/repos/octo/repo/issues/1",
-			"html_url": "https://github.com/octo/repo/issues/1#issuecomment-101", "body": "later",
-			"user":       map[string]any{"login": "hubot"},
-			"created_at": "2026-09-01T01:00:00Z", "updated_at": "2026-09-03T00:00:00Z",
-		},
-		{
-			"id": 102, "node_id": "IC_102", "issue_url": "https://api.github.com/repos/octo/repo/issues/1",
-			"html_url": "https://github.com/octo/repo/issues/1#issuecomment-102", "body": "earlier",
-			"user":       map[string]any{"login": "app/dependabot"},
-			"created_at": "2026-09-02T00:00:00Z", "updated_at": "2026-09-02T00:00:00Z",
-		},
-	})
-	var answers []CommentPage
-	for via, c := range legs(t, corpus, "success") {
-		page, err := c.ListIssueComments(t.Context(), octoRepo, time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC), "")
-		if err != nil {
-			t.Fatalf("%s: %v", via, err)
-		}
-		if len(page.Comments) != 2 || page.Comments[0].ID != 102 || page.Comments[1].ID != 101 ||
-			page.Comments[0].IssueNumber != 1 || page.Comments[0].Author != "dependabot[bot]" || page.ETag == "" {
-			t.Fatalf("%s: comments = %+v", via, page)
-		}
-		again, err := c.ListIssueComments(t.Context(), octoRepo, time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC), page.ETag)
-		if err != nil || !again.Unchanged {
-			t.Errorf("%s: conditional = %+v, %v; want Unchanged", via, again, err)
-		}
-		answers = append(answers, page)
-	}
-	if !reflect.DeepEqual(answers[0], answers[1]) {
-		t.Errorf("the two legs disagree:\n%+v\n%+v", answers[0], answers[1])
-	}
-}
-
 // faultCorpus holds an open issue, a closed one, a deleted one and a
 // transferred one.
 func faultCorpus(t *testing.T) string {
@@ -238,81 +198,6 @@ func faultCorpus(t *testing.T) string {
 	moved := row(4, "open")
 	moved["_fake"] = map[string]any{"transferred_to": "octo/other#12"}
 	return writeCorpus(t, []map[string]any{row(1, "open"), closed, deleted, moved, row(5, "open")})
-}
-
-func TestSetIssueStateRoundTrips(t *testing.T) {
-	cases := []struct {
-		number      int
-		state       string
-		reason      string
-		duplicateOf int
-		wantReason  string
-	}{
-		{1, StateClosed, IssueReasonCompleted, 0, "completed"},
-		{5, StateClosed, IssueReasonNotPlanned, 0, "not_planned"},
-		{1, StateOpen, "", 0, "reopened"},
-		{1, StateClosed, IssueReasonDuplicate, 5, "duplicate"},
-		{2, StateOpen, IssueReasonReopened, 0, "reopened"},
-	}
-	var answers [][]Issue
-	for via, c := range legs(t, faultCorpus(t), "success") {
-		var afters []Issue
-		for _, tc := range cases {
-			change, err := c.SetIssueState(t.Context(), octoRepo, tc.number, tc.state, tc.reason, tc.duplicateOf)
-			if err != nil {
-				t.Fatalf("%s: #%d → %s/%s: %v", via, tc.number, tc.state, tc.reason, err)
-			}
-			if change.Before.Number != tc.number || change.Before.NodeID == "" {
-				t.Errorf("%s: preflight = %+v", via, change.Before)
-			}
-			after := change.After
-			if after.State != tc.state || after.StateReason != tc.wantReason ||
-				(tc.state == StateClosed) == after.ClosedAt.IsZero() {
-				t.Errorf("%s: #%d after = %s/%s closed %v; want %s/%s",
-					via, tc.number, after.State, after.StateReason, after.ClosedAt, tc.state, tc.wantReason)
-			}
-			afters = append(afters, after)
-		}
-		answers = append(answers, afters)
-	}
-	// Both legs write the one corpus in turn, so compare what does not depend
-	// on which ran first.
-	for i := range answers[0] {
-		a, b := answers[0][i], answers[1][i]
-		if a.Number != b.Number || a.State != b.State || a.StateReason != b.StateReason || a.NodeID != b.NodeID {
-			t.Errorf("case %d: the legs disagree: %+v vs %+v", i, a, b)
-		}
-	}
-}
-
-func TestSetIssueStateFaults(t *testing.T) {
-	for via, c := range legs(t, faultCorpus(t), "success") {
-		_, err := c.SetIssueState(t.Context(), octoRepo, 3, StateClosed, IssueReasonCompleted, 0)
-		if ReasonOf(err) != ReasonGone {
-			t.Errorf("%s: deleted issue = %v, want gone", via, err)
-		}
-		_, err = c.SetIssueState(t.Context(), octoRepo, 4, StateClosed, IssueReasonCompleted, 0)
-		var e *Error
-		if !errors.As(err, &e) || e.Reason != ReasonMoved ||
-			e.Location != "https://api.github.com/repos/octo/other/issues/12" {
-			t.Errorf("%s: transferred issue = %#v, want moved to octo/other#12", via, err)
-		}
-		_, err = c.SetIssueState(t.Context(), octoRepo, 99, StateClosed, IssueReasonCompleted, 0)
-		if ReasonOf(err) != ReasonNotFound {
-			t.Errorf("%s: missing issue = %v, want not_found", via, err)
-		}
-		_, err = c.SetIssueState(t.Context(), octoRepo, 1, StateClosed, IssueReasonDuplicate, 99)
-		if ReasonOf(err) != ReasonBadRequest {
-			t.Errorf("%s: duplicate of a missing issue = %v, want bad_request", via, err)
-		}
-	}
-	// Nothing was written to the transferred issue's target or anywhere else.
-	for via, c := range legs(t, faultCorpus(t), "read-only") {
-		_, err := c.SetIssueState(t.Context(), octoRepo, 1, StateClosed, IssueReasonCompleted, 0)
-		if ReasonOf(err) != ReasonNoWriteScope {
-			t.Errorf("%s: read-only = %v, want no_write_scope", via, err)
-		}
-	}
 }
 
 func TestRateLimitCarriesTheReset(t *testing.T) {
@@ -362,10 +247,6 @@ func TestRESTNeverFollowsARedirect(t *testing.T) {
 	})
 	srvURL = c.opts.BaseURL
 	for _, call := range []func() error{
-		func() error {
-			_, err := c.SetIssueState(t.Context(), octoRepo, 4, StateClosed, IssueReasonCompleted, 0)
-			return err
-		},
 		func() error { _, err := c.ListIssuesSince(t.Context(), octoRepo, ListSinceOptions{}); return err },
 		func() error { _, err := c.Get(t.Context(), octoRepo, 4); return err },
 	} {
@@ -373,64 +254,6 @@ func TestRESTNeverFollowsARedirect(t *testing.T) {
 		if err := call(); !errors.As(err, &e) || e.Reason != ReasonMoved || !strings.HasSuffix(e.Location, "/trap/repos/octo/other/issues/12") {
 			t.Errorf("redirect = %#v, want moved with its Location", err)
 		}
-	}
-}
-
-// TestSetIssueStateReadBackNeverFails: a PATCH whose answer does not parse
-// is a write that happened, and is reported as what it made true.
-func TestSetIssueStateReadBackNeverFails(t *testing.T) {
-	store := fakeissues.Store{Path: faultCorpus(t), Now: func() time.Time { return fixtureNow }}
-	serve := fakeRESTHandler(t, store, "success")
-	c := restClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPatch {
-			_, _ = w.Write([]byte("{not json"))
-			return
-		}
-		serve(w, r)
-	})
-	change, err := c.SetIssueState(t.Context(), octoRepo, 1, StateClosed, IssueReasonNotPlanned, 0)
-	if err != nil {
-		t.Fatalf("a write that happened was reported failed: %v", err)
-	}
-	if change.After.State != StateClosed || change.After.StateReason != IssueReasonNotPlanned || change.After.NodeID != "I_1" {
-		t.Errorf("fallback = %+v", change.After)
-	}
-}
-
-func TestSetIssueStateRefusesBeforeSending(t *testing.T) {
-	c := restClient(t, func(_ http.ResponseWriter, r *http.Request) {
-		t.Errorf("a refused write sent %s %s", r.Method, r.URL)
-	})
-	cases := []struct {
-		number        int
-		state, reason string
-		duplicateOf   int
-	}{
-		{0, StateClosed, IssueReasonCompleted, 0},
-		{1, "merged", IssueReasonCompleted, 0},
-		{1, StateClosed, "", 0},
-		{1, StateClosed, IssueReasonReopened, 0},
-		{1, StateOpen, IssueReasonCompleted, 0},
-		{1, StateClosed, IssueReasonCompleted, 2},
-		{1, StateClosed, IssueReasonDuplicate, 1},
-		{1, StateClosed, IssueReasonDuplicate, -1},
-	}
-	for _, tc := range cases {
-		_, err := c.SetIssueState(t.Context(), octoRepo, tc.number, tc.state, tc.reason, tc.duplicateOf)
-		if ReasonOf(err) != ReasonBadRequest {
-			t.Errorf("SetIssueState(%d, %q, %q, %d) = %v, want bad_request", tc.number, tc.state, tc.reason, tc.duplicateOf, err)
-		}
-	}
-}
-
-func TestGHLegSendsThePatchOnStdin(t *testing.T) {
-	c, argv := ghClient(t, "success")
-	t.Setenv("FAKEGH_ISSUES_FILE", faultCorpus(t))
-	if _, err := c.SetIssueState(t.Context(), octoRepo, 1, StateClosed, IssueReasonCompleted, 0); err != nil {
-		t.Fatal(err)
-	}
-	if got := recordedArgv(t, argv); !strings.Contains(got, "api -i -X PATCH --input - repos/octo/repo/issues/1") {
-		t.Errorf("argv =\n%s\nwant a gh api PATCH with the body on stdin", got)
 	}
 }
 
@@ -564,7 +387,7 @@ func TestPackageStaysALeaf(t *testing.T) {
 // decision 1, task 130 decision 10).
 func TestStepPathCallsNoWrite(t *testing.T) {
 	writes := map[string]bool{
-		"SetIssueState": true, "CreatePull": true, "MergePull": true, "ClosePull": true,
+		"CreatePull": true, "MergePull": true, "ClosePull": true,
 		"ReopenPull": true, "CommentPull": true, "RerunFailedJobs": true,
 	}
 	for _, dir := range []string{filepath.Join("..", "taskrun"), filepath.Join("..", "workflow")} {

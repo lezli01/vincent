@@ -18,9 +18,6 @@ func placeholder(t *testing.T, s *Store, projectID int64, repo string, number in
 	in := remoteIn(projectID, "", number)
 	in.RemoteKey = LegacyRemoteKeyPrefix + repo + "#" + strconv.Itoa(number)
 	in.Repo, in.Title, in.State, in.RemoteJSON = repo, "snapshot title", state, ""
-	if state == issuestate.Closed {
-		in.CloseReason = issuestate.Completed
-	}
 	iss := mustUpsertRemote(t, s, in)
 	if _, err := s.db.ExecContext(t.Context(), `
 		UPDATE issue_remotes SET synced_at = NULL, remote_updated_at = NULL WHERE issue_id = ?`, iss.ID); err != nil {
@@ -29,7 +26,10 @@ func placeholder(t *testing.T, s *Store, projectID int64, repo string, number in
 	return iss
 }
 
-func TestAdoptPlaceholderRemoteRekeysAndAdoptsState(t *testing.T) {
+// TestAdoptPlaceholderRemoteRekeysAndObserves: adopting re-keys the
+// placeholder and observes the issue upstream; the local issue keeps its
+// own content and state (task 172), and what differs raises its note.
+func TestAdoptPlaceholderRemoteRekeysAndObserves(t *testing.T) {
 	s := openTest(t)
 	ctx := t.Context()
 	p := testProject(t, s, "p")
@@ -37,9 +37,10 @@ func TestAdoptPlaceholderRemoteRekeysAndAdoptsState(t *testing.T) {
 	wasClosed := placeholder(t, s, p.ID, "o/r", 2, issuestate.Closed)
 
 	closed := remoteIn(p.ID, "I_1", 1)
-	closed.Repo, closed.Title, closed.State, closed.CloseReason = "O/R", "GitHub title", issuestate.Closed, issuestate.NotPlanned
+	closed.Repo, closed.Title, closed.State, closed.Status = "O/R", "GitHub title", issuestate.Closed, "not_planned"
 	closed.Labels = []string{"bug"}
 	opened := remoteIn(p.ID, "I_2", 2)
+	opened.Title = "snapshot title"
 	for _, in := range []RemoteIssue{closed, opened} {
 		adopted, err := s.AdoptPlaceholderRemote(ctx, in, issuestate.Sync)
 		if err != nil || !adopted {
@@ -51,21 +52,23 @@ func TestAdoptPlaceholderRemoteRekeysAndAdoptsState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Remote.RemoteKey != "I_1" || got.Remote.SyncedAt == nil || got.Title != "GitHub title" ||
-		got.State != issuestate.Closed || got.CloseReason != issuestate.NotPlanned || len(got.Labels) != 1 {
-		t.Errorf("open placeholder after adopting a closed issue: %+v / %+v", got, got.Remote)
+	r := got.Remote
+	if r.RemoteKey != "I_1" || r.SyncedAt == nil || got.Title != "snapshot title" || got.State != issuestate.Open {
+		t.Errorf("open placeholder after adopting a closed issue: %+v / %+v", got, r)
+	}
+	if r.Upstream.Title != "GitHub title" || r.Upstream.State != issuestate.Closed ||
+		r.Note.State != "closed" || r.Note.Status != "not_planned" || !r.Note.Changed || !got.Attention {
+		t.Errorf("upstream %+v note %+v attention %v", r.Upstream, r.Note, got.Attention)
 	}
 	got, err = s.GetIssue(ctx, wasClosed.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Remote.RemoteKey != "I_2" || got.Remote.SyncedAt == nil || got.State != issuestate.Open || got.ClosedAt != nil {
+	if got.Remote.RemoteKey != "I_2" || got.Remote.SyncedAt == nil || got.State != issuestate.Closed {
 		t.Errorf("closed placeholder after adopting an open issue: %+v / %+v", got, got.Remote)
 	}
-	for _, id := range []int64{wasOpen.ID, wasClosed.ID} {
-		if ws, err := s.IssueWrites(ctx, id); err != nil || len(ws) != 0 {
-			t.Errorf("issue %d: adoption queued write-back %+v, %v", id, ws, err)
-		}
+	if got.Remote.Note.State != "open" || got.Remote.Note.Changed {
+		t.Errorf("note = %+v, want reopened upstream only", got.Remote.Note)
 	}
 
 	// Adopted once: synced now, so the same number never matches again.

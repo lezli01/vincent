@@ -1,7 +1,6 @@
 package store
 
 import (
-	"encoding/json"
 	"errors"
 	"reflect"
 	"sync/atomic"
@@ -322,9 +321,10 @@ func TestPutIssueSyncStateKeepsALaterRequest(t *testing.T) {
 	}
 }
 
-// TestRefreshKeepsLocalKindAndPriority is the regression test for a refresh
-// overwriting kind: kind and priority are vincent's (task 130.8).
-func TestRefreshKeepsLocalKindAndPriority(t *testing.T) {
+// TestObserveKeepsLocalContent: a known issue's content is vincent's (task
+// 172 decision 3). Observing it again — whatever moved upstream — changes
+// neither its title nor its kind and priority.
+func TestObserveKeepsLocalContent(t *testing.T) {
 	s := openTest(t)
 	ctx := t.Context()
 	p := testProject(t, s, "p1")
@@ -338,24 +338,19 @@ func TestRefreshKeepsLocalKindAndPriority(t *testing.T) {
 	if _, err := s.UpdateIssue(ctx, iss.ID, iss.Version, IssuePatch{Kind: &kind, Priority: &prio}, issuestate.Human); err != nil {
 		t.Fatal(err)
 	}
-	updates := len(issueEvents(t, s, EventIssueUpdated))
-
-	in.Kind = "chore"
+	in.Kind, in.Title = "chore", "retitled"
 	same := mustUpsertRemote(t, s, in)
-	if same.Kind != "feature" || same.Priority != 1 {
-		t.Errorf("after kind-only refresh: kind %q priority %d, want feature 1", same.Kind, same.Priority)
+	if same.Kind != "feature" || same.Priority != 1 || same.Title != iss.Title {
+		t.Errorf("after an upstream edit = kind %q priority %d title %q", same.Kind, same.Priority, same.Title)
 	}
-	if n := len(issueEvents(t, s, EventIssueUpdated)); n != updates {
-		t.Errorf("kind-only refresh wrote %d issue.updated", n-updates)
-	}
-	in.Title = "retitled"
-	moved := mustUpsertRemote(t, s, in)
-	if moved.Kind != "feature" || moved.Priority != 1 || moved.Title != "retitled" {
-		t.Errorf("after title refresh = %+v", moved)
+	if same.Remote.Upstream.Title != "retitled" || !same.Remote.Note.Changed {
+		t.Errorf("upstream %+v note %+v, want the new title noted", same.Remote.Upstream, same.Remote.Note)
 	}
 }
 
-func TestSetIssueRemoteStatus(t *testing.T) {
+// TestTombstoneStaysKnown: a deleted import is never re-imported, and its
+// key stays known.
+func TestTombstoneStaysKnown(t *testing.T) {
 	s := openTest(t)
 	ctx := t.Context()
 	p := testProject(t, s, "p1")
@@ -364,82 +359,29 @@ func TestSetIssueRemoteStatus(t *testing.T) {
 	if iss.Remote.Status != RemoteStatusLive {
 		t.Fatalf("new remote status = %q", iss.Remote.Status)
 	}
-	updates := func() []Event { return issueEvents(t, s, EventIssueUpdated) }
-
-	if err := s.SetIssueRemoteStatus(ctx, p.ID, "github", "nope", RemoteStatusMissing, ""); !errors.Is(err, ErrNotFound) {
-		t.Errorf("unknown key = %v, want ErrNotFound", err)
-	}
-	if err := s.SetIssueRemoteStatus(ctx, p.ID, "github", "I_m", "gone", ""); err == nil {
-		t.Errorf("unknown status accepted")
-	}
-	if err := s.SetIssueRemoteStatus(ctx, p.ID, "github", "I_m", RemoteStatusLive, ""); err != nil || len(updates()) != 0 {
-		t.Errorf("unchanged live = %v, %d events", err, len(updates()))
-	}
-
-	if err := s.SetIssueRemoteStatus(ctx, p.ID, "github", "I_m", RemoteStatusMoved, "other/repo#4"); err != nil {
-		t.Fatal(err)
-	}
-	got, err := s.GetIssue(ctx, iss.ID)
-	if err != nil {
-		t.Fatalf("issue after moved: %v", err)
-	}
-	if got.Remote == nil || got.Remote.Status != RemoteStatusMoved || got.Remote.SyncedAt == nil {
-		t.Errorf("remote after moved = %+v", got.Remote)
-	}
-	var raw map[string]any
-	if err := json.Unmarshal([]byte(got.Remote.RemoteJSON), &raw); err != nil || raw["moved_to"] != "other/repo#4" || raw["n"] != float64(1) {
-		t.Errorf("remote_json = %s (%v)", got.Remote.RemoteJSON, err)
-	}
-	evs := updates()
-	if len(evs) != 1 {
-		t.Fatalf("issue.updated = %d, want 1", len(evs))
-	}
-	if m := payloadOf(t, evs[0]); !reflect.DeepEqual(m["changed"], []any{"remote_status"}) || m["by"] != "sync" || m["id"] != float64(iss.ID) {
-		t.Errorf("payload = %v", m)
-	}
-	// Unchanged: nothing more.
-	if err := s.SetIssueRemoteStatus(ctx, p.ID, "github", "I_m", RemoteStatusMoved, "other/repo#4"); err != nil || len(updates()) != 1 {
-		t.Errorf("repeat moved = %v, %d events", err, len(updates()))
-	}
-	if err := s.SetIssueRemoteStatus(ctx, p.ID, "github", "I_m", RemoteStatusMissing, ""); err != nil || len(updates()) != 2 {
-		t.Errorf("moved -> missing = %v, %d events", err, len(updates()))
-	}
-	if got, err := s.GetIssue(ctx, iss.ID); err != nil || got.Remote.Status != RemoteStatusMissing || got.State != issuestate.Open {
-		t.Errorf("issue after missing = %+v, %v", got, err)
-	}
-
-	// A refresh matching the key again resets the status to live.
-	again := mustUpsertRemote(t, s, in)
-	if again.Remote.Status != RemoteStatusLive {
-		t.Errorf("status after refresh = %q, want live", again.Remote.Status)
-	}
-	if m := payloadOf(t, updates()[2]); !reflect.DeepEqual(m["changed"], []any{"remote"}) {
-		t.Errorf("reset payload = %v", m)
-	}
-
-	// A tombstone is never touched and stays known.
 	if err := s.DeleteIssue(ctx, iss.ID, issuestate.Human); err != nil {
 		t.Fatal(err)
-	}
-	before := len(issueEvents(t, s, allIssueEventTypes()...))
-	if err := s.SetIssueRemoteStatus(ctx, p.ID, "github", "I_m", RemoteStatusMissing, ""); err != nil {
-		t.Errorf("tombstone = %v", err)
-	}
-	var status string
-	if err := s.db.QueryRow(`SELECT remote_status FROM issue_remotes WHERE remote_key = 'I_m'`).Scan(&status); err != nil || status != "" {
-		t.Errorf("tombstone status = %q, %v", status, err)
-	}
-	if after := len(issueEvents(t, s, allIssueEventTypes()...)); after != before {
-		t.Errorf("tombstone write appended %d events", after-before)
 	}
 	if known, err := s.RemoteIssueKnown(ctx, p.ID, "github", "I_m"); err != nil || !known {
 		t.Errorf("tombstone known = %v, %v", known, err)
 	}
+	before := len(issueEvents(t, s, allIssueEventTypes()...))
 	if got, created, err := s.UpsertRemoteIssue(ctx, in, issuestate.Sync); got != nil || created || err != nil {
 		t.Errorf("tombstone re-import = %+v, %v, %v", got, created, err)
 	}
+	if after := len(issueEvents(t, s, allIssueEventTypes()...)); after != before {
+		t.Errorf("tombstone write appended %d events", after-before)
+	}
 	if known, err := s.RemoteIssueKnown(ctx, p.ID, "github", "I_never"); err != nil || known {
 		t.Errorf("unseen key known = %v, %v", known, err)
+	}
+}
+
+// setUnbound marks a remote unbound directly, as a rebind does.
+func setUnbound(t *testing.T, s *Store, key string) {
+	t.Helper()
+	if _, err := s.db.Exec(`UPDATE issue_remotes SET remote_status = ? WHERE remote_key = ?`, RemoteStatusUnbound, key); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -450,38 +392,64 @@ func TestListOpenRemoteIssues(t *testing.T) {
 	q := testProject(t, s, "p2")
 	open := mustUpsertRemote(t, s, remoteIn(p.ID, "I_open", 1))
 	closedIn := remoteIn(p.ID, "I_closed", 2)
-	closedIn.State, closedIn.CloseReason = issuestate.Closed, issuestate.Completed
+	closedIn.State = issuestate.Closed
 	mustUpsertRemote(t, s, closedIn)
 	gone := mustUpsertRemote(t, s, remoteIn(p.ID, "I_gone", 3))
-	mustUpsertRemote(t, s, remoteIn(p.ID, "I_moved", 4))
-	mustUpsertRemote(t, s, remoteIn(p.ID, "I_missing", 5))
+	mustUpsertRemote(t, s, remoteIn(p.ID, "I_unbound", 4))
+	// Closed here but open upstream: still in the sweep's set, because the
+	// local state is vincent's own.
+	closedHere := mustUpsertRemote(t, s, remoteIn(p.ID, "I_closed_here", 5))
 	mustUpsertRemote(t, s, remoteIn(q.ID, "I_other", 6))
 	mustCreateIssue(t, s, NewIssue{ProjectID: p.ID, Title: "local"})
 	if err := s.DeleteIssue(ctx, gone.ID, issuestate.Human); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetIssueRemoteStatus(ctx, p.ID, "github", "I_moved", RemoteStatusMoved, "x/y#1"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.SetIssueRemoteStatus(ctx, p.ID, "github", "I_missing", RemoteStatusMissing, ""); err != nil {
-		t.Fatal(err)
-	}
+	setUnbound(t, s, "I_unbound")
+	mustTransition(t, s, closedHere.ID, issuestate.Close, issuestate.Completed, issuestate.Human)
 
 	list, err := s.ListOpenRemoteIssues(ctx, p.ID, "github")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list) != 1 || list[0].RemoteKey != "I_open" || list[0].IssueID == nil || *list[0].IssueID != open.ID ||
-		list[0].SyncedAt == nil || list[0].Number != 1 || list[0].Status != RemoteStatusLive {
-		t.Errorf("open remotes = %+v", list)
+	var keys []string
+	for _, r := range list {
+		keys = append(keys, r.RemoteKey)
+	}
+	if !reflect.DeepEqual(keys, []string{"I_open", "I_closed_here"}) {
+		t.Fatalf("open remotes = %v", keys)
+	}
+	if r := list[0]; r.IssueID == nil || *r.IssueID != open.ID || r.SyncedAt == nil || r.Number != 1 || r.Status != RemoteStatusLive {
+		t.Errorf("open remote = %+v", r)
 	}
 	if other, err := s.ListOpenRemoteIssues(ctx, p.ID, "gitlab"); err != nil || len(other) != 0 {
 		t.Errorf("other provider = %+v, %v", other, err)
 	}
 }
 
-// TestImportedIssueIDs: a live link maps its key to the issue; a moved or
-// missing remote, a tombstone, another project and an unknown key do not.
+func TestRequestIssueSyncWritesItsProvider(t *testing.T) {
+	s := openTest(t)
+	ctx := t.Context()
+	p := testProject(t, s, "p")
+	if err := s.RequestIssueSync(ctx, p.ID, "jira"); err != nil {
+		t.Fatal(err)
+	}
+	st, err := s.GetIssueSyncState(ctx, p.ID)
+	if err != nil || st.Provider != "jira" {
+		t.Errorf("state = %+v, %v; want provider jira", st, err)
+	}
+}
+
+func mustTransition(t *testing.T, s *Store, id int64, a issuestate.Action, r issuestate.Reason, by issuestate.Actor) *Issue {
+	t.Helper()
+	iss, err := s.TransitionIssue(t.Context(), id, a, r, nil, by)
+	if err != nil {
+		t.Fatalf("TransitionIssue(%d, %s): %v", id, a, err)
+	}
+	return iss
+}
+
+// TestImportedIssueIDs: a live link maps its key to the issue; an unbound
+// remote, a tombstone, another project and an unknown key do not.
 func TestImportedIssueIDs(t *testing.T) {
 	s := openTest(t)
 	ctx := t.Context()
@@ -491,9 +459,7 @@ func TestImportedIssueIDs(t *testing.T) {
 	mustUpsertRemote(t, s, remoteIn(p.ID, "I_moved", 2))
 	mustUpsertRemote(t, s, remoteIn(other.ID, "I_other", 3))
 	gone := mustUpsertRemote(t, s, remoteIn(p.ID, "I_gone", 4))
-	if err := s.SetIssueRemoteStatus(ctx, p.ID, "github", "I_moved", RemoteStatusMoved, ""); err != nil {
-		t.Fatal(err)
-	}
+	setUnbound(t, s, "I_moved")
 	if err := s.DeleteIssue(ctx, gone.ID, issuestate.Human); err != nil {
 		t.Fatal(err)
 	}

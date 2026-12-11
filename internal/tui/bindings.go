@@ -1430,11 +1430,13 @@ var bindings = []binding{
 	{op: keymap.Add, key: "a", label: "create a task from this issue — the form is prefilled from it and editable first, and offers a separate worktree once the issue has a main branch", scope: scopePanel, context: ctxIssue, hint: "a new task", priority: 2, term: termAdd},
 	{key: issueEditKey, label: "edit the issue in a form", scope: scopePanel, context: ctxIssue, hint: "i edit", priority: 7},
 	{key: issueStateKey, label: "close or reopen the issue — only what the daemon offers", scope: scopePanel, context: ctxIssue, hint: "X close/reopen", priority: 5},
+	{key: issueRepullKey, label: "re-pull an imported issue from its tracker: its title, description and labels are replaced and new comments appended (asks first; never writes to the tracker)", scope: scopePanel, context: ctxIssue, hint: "P re-pull", priority: 10},
+	{key: issueDismissKey, label: "dismiss an imported issue's upstream note — closed, reopened or changed upstream", scope: scopePanel, context: ctxIssue, hint: "u dismiss", priority: 10},
 	{key: issueMoveKey, label: issueMoveLabel, scope: scopePanel, context: ctxIssue, hint: "m move", priority: 7},
 	// The thread (task 130 decision 24, 130.16): a local comment, written in
 	// $EDITOR. Withheld on an issue whose remote is live, which takes
 	// no comment here — nothing is ever posted to its remote.
-	{op: keymap.Comment, key: "W", label: "write a comment in $EDITOR — saved empty, nothing is posted; never on an issue mirrored from a remote tracker", scope: scopePanel, context: ctxIssue, hint: "W comment", priority: 4, term: termComment},
+	{op: keymap.Comment, key: "W", label: "write a comment in $EDITOR — saved empty, nothing is posted; it stays in vincent, never posted to an imported issue's tracker", scope: scopePanel, context: ctxIssue, hint: "W comment", priority: 4, term: termComment},
 	{op: keymap.Delete, key: "D", label: "delete the issue permanently (asks first; never deletes at the issue's source)", scope: scopePanel, context: ctxIssue, priority: 11, term: termDelete},
 	{op: keymap.Ready, key: ".", label: "mark an idle in-progress issue ready, or a pending hand-off issue not ready", scope: scopePanel, context: ctxIssue, hint: ". ready", priority: 7, term: termReady},
 	{op: keymap.Return, key: ",", label: "return a claimed or waiting issue from its handoff (asks first)", scope: scopePanel, context: ctxIssue, hint: ", return", priority: 7, term: termReturn},
@@ -1447,14 +1449,14 @@ var bindings = []binding{
 	// The issue form and prompt own the keyboard and print their own key
 	// lines, so these are here to keep ? complete.
 	{key: "down", label: "move between the issue's fields (↑/↓, tab)", scope: scopePanel, context: ctxIssueForm, noPalette: true},
-	{key: "enter", label: "edit the field, or open its list; a field mirrored from a remote tracker says so instead", scope: scopePanel, context: ctxIssueForm, noPalette: true},
+	{key: "enter", label: "edit the field, or open its list; a field the daemon does not offer says so instead", scope: scopePanel, context: ctxIssueForm, noPalette: true},
 	{op: keymap.Editor, key: "e", label: "on the description: open it in $EDITOR", scope: scopePanel, context: ctxIssueForm, noPalette: true, term: termEditor},
 	{op: keymap.FreeText, key: "t", label: "in an open list: type a label or kind it does not offer", scope: scopePanel, context: ctxIssueForm, noPalette: true, term: termFreeText},
 	{op: keymap.Refresh, key: "R", label: "re-read the issue after a conflict, keeping your edits where they still apply", scope: scopePanel, context: ctxIssueForm, noPalette: true, term: termRefresh},
 	{key: "ctrl+s", label: "save — a create, or an edit of only the fields that changed", scope: scopePanel, context: ctxIssueForm, noPalette: true},
 	{key: "esc", label: "close the form (asks first when something is unsaved)", scope: scopePanel, context: ctxIssueForm, noPalette: true},
 	{key: "enter", label: "pick the action, lane, close reason or duplicate target", scope: scopePanel, context: ctxIssuePrompt, noPalette: true},
-	{key: "y", label: "confirm the close, reopen, delete, return or cancel", scope: scopePanel, context: ctxIssuePrompt, noPalette: true},
+	{key: "y", label: "confirm the delete, return, cancel or re-pull", scope: scopePanel, context: ctxIssuePrompt, noPalette: true},
 	{key: "esc", label: "cancel — nothing is written", scope: scopePanel, context: ctxIssuePrompt, noPalette: true},
 	// The handoff form (task 137.11) owns the keyboard and prints its own
 	// key line, like the issue form.

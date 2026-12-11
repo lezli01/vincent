@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -159,11 +158,11 @@ func TestHandoffReturnSide(t *testing.T) {
 	}
 }
 
-// TestHandoffDeliverImportedByAgent: a step's deliver that would close an
-// imported issue is refused forge_write_needs_human and records nothing; a
-// human's is accepted and queues the write-back.
+// TestHandoffDeliverImportedByAgent: an imported issue is vincent's own
+// (task 172 decision 13), so a step's deliver closes and comments on it as
+// it would on a local one — as the agent, with no grant — and nothing is
+// written to its tracker.
 func TestHandoffDeliverImportedByAgent(t *testing.T) {
-	// Jira writes back as GitHub does (task 142.5).
 	for _, provider := range []string{"github", "jira"} {
 		t.Run(provider, func(t *testing.T) { testHandoffDeliverImportedByAgent(t, provider) })
 	}
@@ -187,41 +186,31 @@ func testHandoffDeliverImportedByAgent(t *testing.T, provider string) {
 	}
 	ho := startHandoff(t, h, iss.ID)
 	path := itemVerbPath(ho.ID, strconv.FormatInt(iss.ID, 10), "deliver")
-	resp, body := h.postMarked(t, path, nil, headerTaskMarker, "4242")
-	wantReason(t, "agent deliver", resp, body, issueReasonForgeWrite)
-	// Task 142 decision 11.3 (review F5): the refusal names the provider.
-	name := map[string]string{"github": "GitHub", "jira": "Jira"}[provider]
-	if !strings.Contains(string(body), "may write to "+name) {
-		t.Errorf("the deliver refusal does not name %s: %s", name, body)
-	}
-	one := wantStatus(t, http.StatusOK)(h.doJSON(t, http.MethodGet, fmt.Sprintf("/v1/handoffs/%d", ho.ID), nil))
-	if it := outcomeOf(t, one, iss.ID); it.Outcome != "" {
-		t.Errorf("a refused deliver recorded %s", it.Outcome)
-	}
-	// The same step may deliver with close none: nothing is written upstream.
-	got := wantStatus(t, http.StatusOK)(h.postMarked(t, path, map[string]any{"close": "none"}, headerTaskMarker, "4242"))
+	got := wantStatus(t, http.StatusOK)(h.postMarked(t, path, map[string]any{"comment": "shipped"}, headerTaskMarker, "4242"))
 	if it := outcomeOf(t, got, iss.ID); it.Outcome != "delivered" || it.OutcomeBy != "agent" {
 		t.Errorf("item = %+v", it)
 	}
-}
-
-// TestHandoffDeliverImportedUnderAGrant (review F1): the handoff's own task,
-// granted issue.close and issue.comment, delivers an imported item with a
-// comment and a close; both are made as `handoff` and enqueued for GitHub,
-// as `vincent issue close` and `issue comment` would make them. An agent
-// that is not the handoff's task stays refused.
-func TestHandoffDeliverImportedUnderAGrant(t *testing.T) {
-	// Jira writes back as GitHub does (task 142.5).
-	for _, provider := range []string{"github", "jira"} {
-		t.Run(provider, func(t *testing.T) { testHandoffDeliverImportedUnderAGrant(t, provider) })
+	closed, err := h.store.GetIssue(ctx, iss.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if issuestate.Normalize(closed.State) != issuestate.Closed {
+		t.Errorf("issue state = %s, want closed", closed.State)
+	}
+	comments, err := h.store.ListIssueComments(ctx, iss.ID)
+	if err != nil || len(comments) != 1 || comments[0].Body != "shipped" {
+		t.Errorf("comments = %+v, %v; want the deliver's comment", comments, err)
 	}
 }
 
-func testHandoffDeliverImportedUnderAGrant(t *testing.T, provider string) {
+// TestHandoffRetiredGrantIsDropped is task 172 decision 16: a handoff
+// started with the retired issue.close and issue.comment is accepted, and
+// the grant it stores names only what is still a capability.
+func TestHandoffRetiredGrantIsDropped(t *testing.T) {
 	h := newActionHarness(t)
 	ctx := t.Context()
 	iss, _, err := h.store.UpsertRemoteIssue(ctx, store.RemoteIssue{
-		ProjectID: h.projectID, Provider: provider, RemoteKey: "gh-1", Repo: "o/r", Number: 1,
+		ProjectID: h.projectID, Provider: "github", RemoteKey: "gh-1", Repo: "o/r", Number: 1,
 		Title: "imported", State: issuestate.Open,
 	}, issuestate.Sync)
 	if err != nil {
@@ -235,43 +224,17 @@ func testHandoffDeliverImportedUnderAGrant(t *testing.T, provider string) {
 	}
 	ho := wantStatus(t, http.StatusCreated)(h.postMarked(t, "/v1/handoffs", map[string]any{
 		"project_id": h.projectID, "workflow": handoffWorkflowName, "issue_ids": []int64{iss.ID}, "paused": true,
-		"grant": []string{"issue.close", "issue.comment"},
+		"grant": []string{"issue.close", "pull.merge", "issue.comment"},
 	}))
-	path := itemVerbPath(ho.ID, strconv.FormatInt(iss.ID, 10), "deliver")
-	body := map[string]any{"comment": "shipped"}
-
-	resp, raw := h.postMarked(t, path, body, headerTaskMarker, strconv.FormatInt(task.ID, 10))
-	wantReason(t, "another task's deliver", resp, raw, issueReasonForgeWrite)
-
-	got := wantStatus(t, http.StatusOK)(h.postMarked(t, path, body, headerTaskMarker, strconv.FormatInt(ho.TaskID, 10)))
-	if it := outcomeOf(t, got, iss.ID); it.Outcome != "delivered" || it.OutcomeBy != "handoff" {
-		t.Errorf("item = %+v", it)
-	}
-	closed, err := h.store.GetIssue(ctx, iss.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if issuestate.Normalize(closed.State) != issuestate.Closed {
-		t.Errorf("issue state = %s, want closed", closed.State)
-	}
-	writes, err := h.store.IssueWrites(ctx, iss.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ops := map[string]issuestate.Actor{}
-	for _, w := range writes {
-		ops[w.Op] = w.Origin
-	}
-	if len(writes) != 2 || ops["set_state"] != issuestate.Handoff || ops["add_comment"] != issuestate.Handoff {
-		t.Errorf("outbox = %+v, want set_state and add_comment by handoff", ops)
+	if len(ho.Grant) != 1 || ho.Grant[0] != "pull.merge" {
+		t.Errorf("grant = %v, want only pull.merge", ho.Grant)
 	}
 }
 
 // TestHandoffDeliverImportedLeftOpenByAgent is review F3 on #1042: whether
 // an item closes is decided per item, so a step's deliver with no `close`
 // over an imported issue whose delivery suggested `none` closes nothing and
-// needs no issue.close grant. It is accepted, the issue stays open and no
-// write is queued for the forge.
+// needs no grant. It is accepted and the issue stays open.
 func TestHandoffDeliverImportedLeftOpenByAgent(t *testing.T) {
 	h := newActionHarness(t)
 	ctx := t.Context()
@@ -303,8 +266,5 @@ func TestHandoffDeliverImportedLeftOpenByAgent(t *testing.T) {
 	}
 	if issuestate.Normalize(after.State) != issuestate.Open {
 		t.Errorf("issue state = %s, want open", after.State)
-	}
-	if writes, err := h.store.IssueWrites(ctx, iss.ID); err != nil || len(writes) != 0 {
-		t.Errorf("outbox = %+v, %v; want nothing queued", writes, err)
 	}
 }

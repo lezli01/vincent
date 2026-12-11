@@ -206,6 +206,13 @@ func (s *Server) handleHandoffCreate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, CodeValidationFailed, msg)
 		return
 	}
+	if old := store.DeprecatedGrants(req.Grant); len(old) > 0 {
+		// Accepted and ignored for one release, then refused (task 172
+		// decision 16): no issue write reaches a tracker any more, so there
+		// is nothing for them to allow.
+		s.deps.Logger.Warn("handoff grant names retired capabilities; they are ignored and will be refused in a later release",
+			"capabilities", old)
+	}
 	grantJSON, err := store.GrantJSON(req.Grant)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, CodeValidationFailed,

@@ -93,13 +93,7 @@ type HandoffVerb struct {
 	By       HandoffOutcomeBy
 	// IssueActor is the actor of the issue writes the verb makes.
 	IssueActor issuestate.Actor
-	// CommentCloseActors overrides IssueActor for an issue's comment and
-	// close, by issue id: issuestate.Handoff where the forge-write guard
-	// granted an agent's write that reaches the forge (task 137.7), so it is
-	// attributed and enqueued as `vincent issue close` and `issue comment`
-	// would make it.
-	CommentCloseActors map[int64]issuestate.Actor
-	Note               string
+	Note       string
 	// Comment, when not empty, is posted on each issue as CommentAuthor
 	// before anything else is written to it.
 	Comment, CommentAuthor string
@@ -121,8 +115,6 @@ type HandoffVerb struct {
 type HandoffVerbResult struct {
 	Handoff *Handoff
 	Items   []*HandoffItem
-	// Kick reports an outbox write-back was enqueued.
-	Kick bool
 }
 
 // HandoffVerbItems resolves the items v names before any write — the
@@ -193,16 +185,11 @@ func (s *Store) ResolveHandoffItems(ctx context.Context, v HandoffVerb) (*Handof
 	if err := checkActor(v.IssueActor); err != nil {
 		return nil, err
 	}
-	for _, a := range v.CommentCloseActors {
-		if err := checkActor(a); err != nil {
-			return nil, err
-		}
-	}
 	ctx = WithIssueHandoff(ctx, v.HandoffID)
 	res := &HandoffVerbResult{}
 	var evs []*Event
 	err := s.withTx(ctx, func(tx *sql.Tx) error {
-		evs, res.Items, res.Kick = nil, nil, false
+		evs, res.Items = nil, nil
 		// publish takes an event its writer already appended; emit appends.
 		publish := func(e *Event) { evs = append(evs, e) }
 		emit := func(es ...*Event) error {
@@ -249,16 +236,12 @@ func (s *Store) ResolveHandoffItems(ctx context.Context, v HandoffVerb) (*Handof
 				continue
 			}
 			writeAs := v.IssueActor
-			if a, ok := v.CommentCloseActors[iss.ID]; ok {
-				writeAs = a
-			}
 			if v.Comment != "" {
 				c := &IssueComment{IssueID: iss.ID, Author: v.CommentAuthor, Body: v.Comment, CreatedAt: now, UpdatedAt: now}
-				ev, enq, err := addIssueCommentTx(ctx, tx, c, writeAs)
+				ev, err := addIssueCommentTx(ctx, tx, c, writeAs)
 				if err != nil {
 					return err
 				}
-				res.Kick = res.Kick || enq
 				if err := emit(ev); err != nil {
 					return err
 				}
@@ -274,11 +257,10 @@ func (s *Store) ResolveHandoffItems(ctx context.Context, v HandoffVerb) (*Handof
 				}
 			}
 			if closing {
-				closed, enq, err := transitionIssueTx(ctx, tx, iss.ID, issuestate.Close, reason, nil, writeAs, false)
+				closed, err := transitionIssueTx(ctx, tx, iss.ID, issuestate.Close, reason, nil, writeAs, false)
 				if err != nil {
 					return err
 				}
-				res.Kick = res.Kick || enq
 				if err := emit(closed...); err != nil {
 					return err
 				}
@@ -322,9 +304,6 @@ func (s *Store) ResolveHandoffItems(ctx context.Context, v HandoffVerb) (*Handof
 		return nil, err
 	}
 	s.notify(evs...)
-	if res.Kick {
-		s.kickOutbox()
-	}
 	return res, nil
 }
 

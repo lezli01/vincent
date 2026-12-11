@@ -16,7 +16,9 @@ import (
 // Backfill placeholders against the importer (task 130 decision 22.3): the
 // backfill of task 035 snapshots leaves remotes keyed "legacy:{repo}#{n}"
 // and never synced, and the importer adopts each one by number the first
-// time GitHub reports the issue — by listing or by the daily sweep.
+// time GitHub reports the issue — by listing or by the daily sweep. An
+// adopted issue keeps its own content and state (task 172); what differs
+// upstream raises its note.
 
 // placeholder writes a backfill-shaped remote straight into the database,
 // the way migration 0040 leaves it: imported issue, legacy key, synced_at
@@ -29,9 +31,6 @@ func (f *reconcileFixture) placeholder(t *testing.T, repo string, number int, st
 		ProjectID: f.project.ID, Provider: issueProvider, RemoteKey: key, Repo: repo, Number: number,
 		URL: fmt.Sprintf("https://github.com/%s/issues/%d", repo, number), Title: "snapshot title",
 		State: state,
-	}
-	if state == issuestate.Closed {
-		in.CloseReason = issuestate.Completed
 	}
 	iss, _, err := f.store.UpsertRemoteIssue(t.Context(), in, issuestate.Sync)
 	if err != nil {
@@ -63,15 +62,6 @@ func (f *reconcileFixture) issue(t *testing.T, id int64) *store.Issue {
 	return iss
 }
 
-func (f *reconcileFixture) noWriteBack(t *testing.T, ids ...int64) {
-	t.Helper()
-	for _, id := range ids {
-		if ws, err := f.store.IssueWrites(t.Context(), id); err != nil || len(ws) != 0 {
-			t.Errorf("issue %d: adoption queued write-back %+v, %v", id, ws, err)
-		}
-	}
-}
-
 func TestIssueSyncAdoptsBackfillPlaceholdersOnFirstSync(t *testing.T) {
 	f := newFixture(t, "https://github.com/octo/repo.git")
 	// #1 closed locally, open on GitHub; #2 open locally, closed on GitHub;
@@ -91,21 +81,28 @@ func TestIssueSyncAdoptsBackfillPlaceholdersOnFirstSync(t *testing.T) {
 		t.Fatalf("%d issues after the first sync, want the 3 placeholders and no duplicates", got)
 	}
 	for n, c := range map[int]struct {
-		id    int64
-		state issuestate.State
-	}{1: {one.ID, issuestate.Open}, 2: {two.ID, issuestate.Closed}, 3: {three.ID, issuestate.Open}} {
+		id        int64
+		state     issuestate.State
+		noteState issuestate.State
+	}{
+		1: {one.ID, issuestate.Closed, issuestate.Open},
+		2: {two.ID, issuestate.Open, issuestate.Closed},
+		3: {three.ID, issuestate.Open, ""},
+	} {
 		is := f.issue(t, c.id)
 		if is.Remote.RemoteKey != fmt.Sprintf("I_node%d", n) || is.Remote.SyncedAt == nil {
 			t.Errorf("#%d not re-keyed: %+v", n, is.Remote)
 		}
-		if is.State != c.state || is.Title != fmt.Sprintf("issue %d", n) {
-			t.Errorf("#%d = %s %q, want GitHub's %s %q", n, is.State, is.Title, c.state, fmt.Sprintf("issue %d", n))
+		if is.State != c.state || is.Title != "snapshot title" {
+			t.Errorf("#%d = %s %q, want its own %s %q", n, is.State, is.Title, c.state, "snapshot title")
+		}
+		if note := is.Remote.Note; note.State != c.noteState || !note.Changed {
+			t.Errorf("#%d note = %+v, want state %q and the content change noted", n, note, c.noteState)
 		}
 	}
-	if is := f.issue(t, one.ID); len(is.Labels) != 1 || is.Labels[0] != "bug" {
-		t.Errorf("#1 labels = %v, want GitHub's [bug]", is.Labels)
+	if is := f.issue(t, one.ID); len(is.Labels) != 0 || len(is.Remote.Upstream.Labels) != 1 {
+		t.Errorf("#1 labels = %v upstream %v, want its own none and GitHub's [bug] noted", is.Labels, is.Remote.Upstream.Labels)
 	}
-	f.noWriteBack(t, one.ID, two.ID, three.ID)
 }
 
 func TestIssueSyncNeverMatchesARealRemoteByNumber(t *testing.T) {
@@ -162,11 +159,10 @@ func TestIssueSyncDailySweepAdoptsAndClosesABackfilledIssue(t *testing.T) {
 	if is.Remote.RemoteKey != "I_node5" || is.Remote.SyncedAt == nil || is.Remote.Status != "" {
 		t.Errorf("the sweep did not re-key the placeholder: %+v", is.Remote)
 	}
-	if is.State != issuestate.Closed || is.CloseReason != issuestate.Completed {
-		t.Errorf("backfilled #5 = %s/%s, want closed/completed", is.State, is.CloseReason)
+	if is.State != issuestate.Open || is.Remote.Note.State != issuestate.Closed {
+		t.Errorf("backfilled #5 = %s note %+v, want open here and closed upstream noted", is.State, is.Remote.Note)
 	}
 	if got := len(f.issues(t)); got != 2 {
 		t.Errorf("%d issues, want 2: the sweep must not import #5 beside its placeholder", got)
 	}
-	f.noWriteBack(t, backfilled.ID)
 }

@@ -174,7 +174,9 @@ func init() {
 			v.issue.AvailableActions = []string{"close"}
 			v.update(registryKey(t, "X"))
 			v.update(registryKey(t, "enter"))
-			if v.w.act == nil || v.w.act.reason != "completed" || v.w.act.stage != iaConfirm {
+			// The close runs once its reason is picked: nothing to confirm
+			// (task 172 decision 1).
+			if v.w.act == nil || v.w.act.reason != "completed" || v.w.act.stage != iaBusy {
 				t.Fatal("enter did not pick the close reason")
 			}
 		},
@@ -197,18 +199,20 @@ func init() {
 	}
 }
 
-// An imported issue's form renders the mirrored rows read-only from
-// `editable`, refuses to edit them, and its PATCH carries only what changed.
-func TestIssueFormMirroredRowsAndMinimalPatch(t *testing.T) {
+// A form renders a field the daemon's `editable` withholds read-only,
+// refuses to edit it, and its PATCH carries only what changed. Since task
+// 172 the daemon withholds nothing, an imported issue's fields included;
+// the form still honours the list.
+func TestIssueFormWithheldRowsAndMinimalPatch(t *testing.T) {
 	v, f := editFormFixture(t, "kind", "priority")
 	out := v.render(140, 40)
-	if strings.Count(out, "mirrored from GitHub") != 3 {
-		t.Fatalf("want title, description and labels marked mirrored:\n%s", out)
+	if strings.Count(out, "not editable") != 3 || strings.Contains(out, "mirrored") {
+		t.Fatalf("want title, description and labels marked not editable:\n%s", out)
 	}
 	f.cursor = ifTitle
 	v.update(registryKey(t, "enter"))
-	if f.editing || !strings.Contains(f.err, "mirrored") {
-		t.Fatalf("enter on a mirrored title: editing=%v err=%q", f.editing, f.err)
+	if f.editing || !strings.Contains(f.err, "not editable") {
+		t.Fatalf("enter on a withheld title: editing=%v err=%q", f.editing, f.err)
 	}
 	f.priority = 1
 	p := f.patch()
@@ -244,27 +248,19 @@ func TestIssueFormReloadKeepsEdits(t *testing.T) {
 	}
 }
 
-// The close prompt on an imported issue says the change is written to
-// GitHub, unless its remote has moved or is gone (130.10).
-func TestIssueClosePromptOnImportedSaysWhereItGoes(t *testing.T) {
-	for _, tc := range []struct {
-		sync *apiclient.IssueSync
-		want string
-	}{
-		{nil, issueWritesBack("GitHub")},
-		{&apiclient.IssueSync{State: "synced"}, issueWritesBack("GitHub")},
-		{&apiclient.IssueSync{State: "failed", Reason: "moved"}, issueRemoteLost("GitHub")},
-		{&apiclient.IssueSync{State: "failed", Reason: "gone"}, issueRemoteLost("GitHub")},
-	} {
-		v := issueFixture()
-		v.issue.AvailableActions = []string{"close"}
-		v.issue.Sync = tc.sync
-		v.update(registryKey(t, "X"))
-		v.update(registryKey(t, "enter"))
-		lines, _ := v.w.act.lines(400)
-		if out := strings.Join(lines, "\n"); !strings.Contains(out, tc.want) {
-			t.Errorf("sync %+v: the confirmation is missing %q:\n%s", tc.sync, tc.want, out)
-		}
+// A close or reopen on an imported issue asks nothing and runs: the change
+// is vincent's own and never reaches the tracker (task 172 decision 1).
+func TestIssueStateChangeOnImportedRunsAtOnce(t *testing.T) {
+	v := issueFixture()
+	v.issue.AvailableActions = []string{"close"}
+	v.update(registryKey(t, "X"))
+	v.update(registryKey(t, "enter"))
+	if v.w.act == nil || v.w.act.stage != iaBusy {
+		t.Fatalf("close on an imported issue did not run at once: %+v", v.w.act)
+	}
+	lines, _ := v.w.act.lines(400)
+	if out := strings.Join(lines, "\n"); strings.Contains(out, "written to") || strings.Contains(out, "GitHub") {
+		t.Errorf("the close speaks of the tracker:\n%s", out)
 	}
 }
 
@@ -278,8 +274,8 @@ func TestIssueStateKeyOffersOnlyAvailableActions(t *testing.T) {
 	}
 	v.issue.AvailableActions = []string{"reopen"}
 	v.update(registryKey(t, "X"))
-	if v.w.act == nil || v.w.act.action != "reopen" || v.w.act.stage != iaConfirm {
-		t.Fatal("X on a closed imported issue did not go straight to the reopen confirmation")
+	if v.w.act == nil || v.w.act.action != "reopen" || v.w.act.stage != iaBusy {
+		t.Fatal("X on a closed imported issue did not go straight to the reopen")
 	}
 }
 
@@ -311,22 +307,6 @@ func TestIssueFormProjectRowIsLocked(t *testing.T) {
 	v.retarget(projectSel{id: 2, name: "web"})
 	if v.w.form == nil || v.w.form.projectID != 2 {
 		t.Fatal("a switch did not re-aim the create form at the new selection")
-	}
-}
-
-// TestIssueRemoteLostReadsWithEitherProvider is review F18: the sentence
-// reads for a named provider and for the "its remote" fallback alike.
-func TestIssueRemoteLostReadsWithEitherProvider(t *testing.T) {
-	for provider, want := range map[string]string{
-		"GitHub":     "the issue on GitHub has moved or is gone",
-		"its remote": "the issue on its remote has moved or is gone",
-	} {
-		if got := issueRemoteLost(provider); !strings.HasPrefix(got, want) {
-			t.Errorf("issueRemoteLost(%q) = %q, want it to start %q", provider, got, want)
-		}
-	}
-	if got := issueRemoteLost(issueProvider(&apiclient.Issue{})); strings.Contains(got, "the its") {
-		t.Errorf("fallback reads %q", got)
 	}
 }
 

@@ -29,6 +29,8 @@ func newIssueCmd() *cobra.Command {
 		newIssueEditCmd(),
 		newIssueCloseCmd(),
 		newIssueReopenCmd(),
+		newIssueRefreshCmd(),
+		newIssueDismissCmd(),
 		newIssueReadyCmd(),
 		newIssueUnreadyCmd(),
 		newIssueCommentCmd(),
@@ -550,19 +552,13 @@ func newIssueEditCmd() *cobra.Command {
 	return cmd
 }
 
-// issueEditFailed reports a refused edit. The two issue 409s get a line that
-// says what to do next; anything else is the daemon's own wording.
+// issueEditFailed reports a refused edit. A stale read gets a line that says
+// what to do next; anything else is the daemon's own wording.
 func issueEditFailed(cmd *cobra.Command, err error, read *apiclient.Issue) error {
-	reason, _, ok := apiclient.IssueConflict(err)
-	switch {
-	case ok && reason == apiclient.IssueReasonChanged:
+	if reason, _, ok := apiclient.IssueConflict(err); ok && reason == apiclient.IssueReasonChanged {
 		_, _ = fmt.Fprintf(cmd.ErrOrStderr(),
 			"Error: issue %d changed since it was read; re-run the command to apply the edit on top of the current version\n",
 			read.ID)
-		return exitError{code: 1}
-	case ok && reason == apiclient.IssueReasonMirrored:
-		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Error:", apiMessage(err))
-		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "editable on this issue: %s\n", dash(strings.Join(read.Editable, ", ")))
 		return exitError{code: 1}
 	}
 	return issueFail(cmd, err)
@@ -924,7 +920,6 @@ func issueSyncRows(s apiclient.IssueSyncStatus, requested bool) [][]string {
 		{"ok", boolWord(s.OK)},
 		{"reason", reason},
 		{"import complete", boolWord(s.ImportComplete)},
-		{"state writes", writesValue(s.WritesPending, s.WritesFailed, s.WritesConflict)},
 	}
 	if s.RateLimitedUntil != nil {
 		rows = append(rows, []string{"rate limited until", doctorTime(s.RateLimitedUntil, "-")})
@@ -949,10 +944,4 @@ func issueSyncRows(s apiclient.IssueSyncStatus, requested bool) [][]string {
 // stored, so they say exactly that.
 func nothingToSync(s apiclient.IssueSyncStatus) bool {
 	return !s.OK && (s.Reason == "not_github" || s.Reason == "source_not_github")
-}
-
-// writesValue is a project's state write-back health (task 130.10): the
-// imported issues whose newest write is pending, failed or in conflict.
-func writesValue(pending, failed, conflict int) string {
-	return fmt.Sprintf("%d pending, %d failed, %d conflict", pending, failed, conflict)
 }

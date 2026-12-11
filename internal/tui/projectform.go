@@ -628,9 +628,7 @@ func (f *projectForm) createRequest() apiclient.CreateProjectRequest {
 	return req
 }
 
-// sourceRequest is the binding the form holds. The request replaces the
-// whole binding, so the mapping override — which the form does not edit —
-// is carried over from the project as fetched. A project with nothing typed
+// sourceRequest is the binding the form holds. A project with nothing typed
 // is left out; every rule about the site, the keys and the JQL is the
 // daemon's.
 func (f *projectForm) sourceRequest() apiclient.ProjectIssueSourceRequest {
@@ -645,9 +643,6 @@ func (f *projectForm) sourceRequest() apiclient.ProjectIssueSourceRequest {
 				Key: strings.TrimSpace(pr.key.Value()), JQL: strings.TrimSpace(pr.jql.Value()),
 			})
 		}
-	}
-	if o := f.original; o != nil && o.IssueSource.Jira != nil {
-		j.Mapping = o.IssueSource.Jira.Mapping
 	}
 	req.Jira = j
 	return req

@@ -744,7 +744,7 @@ func TestProjectFormIssueSource(t *testing.T) {
 
 	bound := testProject(2, "ops")
 	bound.IssueSource = apiclient.ProjectIssueSource{Provider: "jira", Effective: "jira", Jira: &apiclient.ProjectIssueSourceJira{
-		Site: "https://acme.atlassian.net", Projects: []apiclient.JiraProject{{Key: "OPS"}}, Mapping: json.RawMessage(`{"overrides":{"reopen":"x"}}`),
+		Site: "https://acme.atlassian.net", Projects: []apiclient.JiraProject{{Key: "OPS"}},
 	}}
 	g := newProjectForm(nil, &bound)
 	if req := g.patchRequest(); !req.IssueSource.IsZero() {
@@ -752,9 +752,8 @@ func TestProjectFormIssueSource(t *testing.T) {
 	}
 	g.jira[0].jql.SetValue("labels = a")
 	src, ok = g.patchRequest().IssueSource.Value()
-	if !ok || src.Jira == nil || !slices.Equal(src.Jira.Projects, []apiclient.JiraProject{{Key: "OPS", JQL: "labels = a"}}) ||
-		string(src.Jira.Mapping) != `{"overrides":{"reopen":"x"}}` {
-		t.Errorf("jql edit = %+v, want the jql with the mapping kept", src.Jira)
+	if !ok || src.Jira == nil || !slices.Equal(src.Jira.Projects, []apiclient.JiraProject{{Key: "OPS", JQL: "labels = a"}}) {
+		t.Errorf("jql edit = %+v, want the jql", src.Jira)
 	}
 	g.applyFailure(errors.New("issue_source.jira.site must be the site's base URL, with no path"))
 	if g.cursor != pfJiraSite {

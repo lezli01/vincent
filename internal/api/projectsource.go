@@ -18,7 +18,6 @@ import (
 
 	"github.com/lezli01/vincent/internal/github"
 	"github.com/lezli01/vincent/internal/issuesource"
-	"github.com/lezli01/vincent/internal/jira/jiramap"
 	"github.com/lezli01/vincent/internal/store"
 )
 
@@ -60,12 +59,10 @@ type projectSourceResponse struct {
 }
 
 // projectSourceJiraResponse is the Jira half of the binding as it is read:
-// the site, every project it syncs (task 146), and the mapping override, or
-// null for the defaults.
+// the site and every project it syncs (task 146).
 type projectSourceJiraResponse struct {
 	Site     string                     `json:"site"`
 	Projects []projectSourceJiraProject `json:"projects"`
-	Mapping  json.RawMessage            `json:"mapping"`
 }
 
 // projectSourceJiraProject is one Jira project of a binding, in and out.
@@ -78,6 +75,7 @@ type projectSourceJiraProject struct {
 // accept it. Projects is the list (task 146); ProjectKey and JQL are the
 // single-project spelling every binding had before it, still accepted as a
 // one-entry list so a script written for it keeps working, and never both.
+// Mapping is accepted and ignored for one release (sendsJiraMapping).
 type projectSourceJira struct {
 	Site       string                     `json:"site"`
 	Projects   []projectSourceJiraProject `json:"projects"`
@@ -103,9 +101,6 @@ func toProjectSourceResponse(b store.IssueSource, effective string) projectSourc
 		j := &projectSourceJiraResponse{Site: b.JiraSite, Projects: make([]projectSourceJiraProject, len(b.JiraProjects))}
 		for i, p := range b.JiraProjects {
 			j.Projects[i] = projectSourceJiraProject{Key: p.Key, JQL: p.JQL}
-		}
-		if b.JiraMappingJSON != "" {
-			j.Mapping = json.RawMessage(b.JiraMappingJSON)
 		}
 		out.Jira = j
 	}
@@ -164,13 +159,7 @@ func validateIssueSource(req projectSourceRequest) (store.IssueSource, string) {
 	if msg != "" {
 		return store.IssueSource{}, msg
 	}
-	mapping, msg := normalizeJiraMapping(req.Jira.Mapping)
-	if msg != "" {
-		return store.IssueSource{}, msg
-	}
-	return store.IssueSource{
-		Provider: provider, JiraSite: site, JiraProjects: projects, JiraMappingJSON: mapping,
-	}, ""
+	return store.IssueSource{Provider: provider, JiraSite: site, JiraProjects: projects}, ""
 }
 
 // validateJiraProjects checks the binding's projects (task 146): one to
@@ -310,23 +299,30 @@ func validateJiraJQL(raw, field string) (string, string) {
 	return jql, ""
 }
 
-// normalizeJiraMapping checks a mapping override parses strictly into a
-// jiramap.Config and returns it compacted, "" for none.
-func normalizeJiraMapping(raw json.RawMessage) (string, string) {
-	if len(bytes.TrimSpace(raw)) == 0 || string(bytes.TrimSpace(raw)) == "null" {
-		return "", ""
+// sendsJiraMapping reports whether an issue_source body carries a Jira
+// `mapping`. It is accepted and ignored for one release (task 172 decision
+// 16): it configured the write-back's transitions and the close-reason
+// mapping, and neither exists any more. The handler logs a deprecation
+// warning when it is sent.
+func sendsJiraMapping(raw json.RawMessage) bool {
+	var v struct {
+		Jira *struct {
+			Mapping json.RawMessage `json:"mapping"`
+		} `json:"jira"`
 	}
-	if _, err := jiramap.ParseConfig(raw); err != nil {
-		return "", fmt.Sprintf("issue_source.jira.%v", err)
+	if json.Unmarshal(raw, &v) != nil || v.Jira == nil {
+		return false
 	}
-	var buf bytes.Buffer
-	if err := json.Compact(&buf, raw); err != nil {
-		return "", fmt.Sprintf("issue_source.jira.mapping: %v", err)
+	m := bytes.TrimSpace(v.Jira.Mapping)
+	return len(m) > 0 && string(m) != "null"
+}
+
+// warnJiraMapping logs the deprecation of a sent `mapping`.
+func (s *Server) warnJiraMapping(raw json.RawMessage) {
+	if sendsJiraMapping(raw) {
+		s.deps.Logger.Warn("issue_source.jira.mapping is deprecated and ignored: vincent no longer writes to Jira, " +
+			"so it has no transitions or close reasons to map (task 172); it will be refused in a later release")
 	}
-	if buf.String() == "{}" {
-		return "", ""
-	}
-	return buf.String(), ""
 }
 
 // issueResolution resolves a project's issue source against its origin (a

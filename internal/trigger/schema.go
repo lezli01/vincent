@@ -94,8 +94,8 @@ const (
 		"propose holds each task for you to admit"
 	warnWorkflow = "permission: workflow lifts the restricted clamp: agent steps run as the workflow wrote " +
 		"them, full-auto included"
-	warnGrant = "grant lets the handoff's agent write to GitHub through vincent — comment, close, open, merge " +
-		"or rerun checks — on every handoff this trigger starts, with no keypress"
+	warnGrant = "grant lets the handoff's agent write pull requests on GitHub through vincent — open, comment, " +
+		"close, merge or rerun checks — on every handoff this trigger starts, with no keypress"
 	warnCancelPrevious = "overrun: cancel_previous lets an inbound event destroy in-flight agent work: every " +
 		"unfinished task in the group is cancelled before this event fires; name allowed_actors on a GitHub source"
 )
@@ -158,7 +158,7 @@ func SchemaDescriptor() Schema {
 			},
 			{
 				Type:   SourceIssues,
-				Help:   "vincent's own issue events, local or imported, on every project; by says who: human, agent, sync, or task for a lane move a task caused; lane_changed (lane, from_lane, task_id) and handoff_changed (handoff_id, outcome, from_outcome, task_id) fire only when match.action names them; labeled and unlabeled are trusted from GitHub only — a Jira issue's label change by sync needs allowed_actors, and without it does not fire",
+				Help:   "vincent's own issue events, local or imported, on every project; by says who: human, agent, sync, or task for a lane move a task caused; lane_changed (lane, from_lane, task_id), handoff_changed (handoff_id, outcome, from_outcome, task_id) and upstream_changed (upstream_state, upstream_status, state_changed, content_changed: an imported issue closed, reopened or edited on its tracker, which changes nothing locally) fire only when match.action names them; a sync event needs allowed_actors",
 				Fields: []SchemaField{sourceType, project},
 				Events: GitHubEvents(SourceIssues), Trusted: trustedList(SourceIssues),
 			},

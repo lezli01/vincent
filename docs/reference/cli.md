@@ -128,7 +128,7 @@ One report answering "why is nothing running?". Fourteen groups:
 | Log | daemon log path, size, mtime, and the last 20 lines |
 | Database | path, size, total on disk including WAL/SHM, applied schema version, `PRAGMA integrity_check`, per-table row counts, workflow-snapshot bytes, and how far back the events table reaches |
 | Agents | per adapter: found, path, version, `logged_in`, whether the build is one vincent has been tested against, and whether the adapter can restrict on this OS. Quota is not here — it needs a daemon this report does not; see [`vincent agents`](#vincent-agents) |
-| GitHub | whether [`github.enabled`](configuration.md#github) is on, whether `gh` is installed and logged in, whether a token variable is set, whether issue import/sync is available, and one `sync <project>` row per GitHub project the importer has polled or been asked to: `ok` or `not ok (<reason>)`, when it last synced, `import incomplete` until the first import finishes, and `writes N pending, N failed, N conflict` while any [state write-back](api.md#state-write-back) is not synced |
+| GitHub | whether [`github.enabled`](configuration.md#github) is on, whether `gh` is installed and logged in, whether a token variable is set, whether issue import/sync is available, and one `sync <project>` row per GitHub project the importer has polled or been asked to: `ok` or `not ok (<reason>)`, when it last synced, and `import incomplete` until the first import finishes. Nothing is written back to GitHub, so there is no write count |
 | Jira | whether [`jira.enabled`](configuration.md#jira) is on; the `credential` row naming [`jira.user_env` and `jira.token_env`](configuration.md#jira) with `set` or `not set` for each in the daemon's environment (`(unknown)` with no daemon — the CLI's environment is not the daemon's), never a value; a `note` naming a missing variable and the [`environment.set`](configuration.md#environment) fix; one `site <url>` row per distinct site a Jira-bound project names: `ok as <name>`, `not ok (<reason>)` with a sentence, or `not probed`; and one `sync <project>` row per Jira project, in the GitHub row's format. Each site is asked one question, `GET /rest/api/3/myself`, so a bad token is refused once per site and never trips Jira's CAPTCHA lockout. Nothing here changes the exit code |
 | Container | whether [`container.image`](configuration.md#container) names an image, which image, whether the configured runtime answered, and whether steps run in it or on this host |
 | Skills | per [published skill](#vincent-skills): the version this binary ships, the state of the copy in the global skills store, and the agents it is linked into |
@@ -568,7 +568,7 @@ vincent project add <path> [--name NAME] [--default-branch BRANCH]
                            [--workflow NAME] [--max-parallel N]
                            [--issue-source derive|none|github|jira]
                            [--jira-site URL] [--jira-project KEY[:JQL]]...
-                           [--jira-jql JQL] [--jira-mapping FILE|-] [--json]
+                           [--jira-jql JQL] [--json]
 ```
 
 Registers a local git repository.
@@ -580,7 +580,7 @@ Registers a local git repository.
 | `--workflow` | None — a task that names no workflow runs `adhoc` |
 | `--max-parallel` | Unset — only the global cap applies |
 | `--issue-source` | `derive`: the [issue source](#issue-source-flags) follows `origin` |
-| `--jira-site`, `--jira-project`, `--jira-jql`, `--jira-mapping` | Only with `--issue-source jira`; see [issue-source flags](#issue-source-flags) |
+| `--jira-site`, `--jira-project`, `--jira-jql` | Only with `--issue-source jira`; see [issue-source flags](#issue-source-flags) |
 
 Registration is refused if no default branch can be determined (a detached or
 unborn HEAD); pass `--default-branch` explicitly.
@@ -610,7 +610,7 @@ vincent project edit <id> [--name NAME] [--path PATH] [--default-branch BRANCH]
                           [--workflow NAME] [--max-parallel N] [--branch-template TMPL]
                           [--issue-source derive|none|github|jira]
                           [--jira-site URL] [--jira-project KEY[:JQL]]...
-                          [--jira-jql JQL] [--jira-mapping FILE|-] [--json]
+                          [--jira-jql JQL] [--json]
 ```
 
 Changes a registered project's settings. Only the fields whose flags you pass
@@ -628,7 +628,6 @@ are sent; every other field keeps its value.
 | `--jira-site` | The bound Jira site, with `--issue-source jira` or on a project already bound to jira | Refused by the daemon |
 | `--jira-project` | The bound Jira projects, `KEY` or `KEY:JQL`, repeated for each; any `--jira-project` replaces the whole list | Refused by the daemon |
 | `--jira-jql` | The optional JQL narrowing clause of a binding's only project; refused when it binds several | Removes it |
-| `--jira-mapping` | The mapping override, read from a JSON file or `-` for stdin | Removes it |
 
 A value of only whitespace counts as empty. `--max-parallel` refuses anything
 that is not a whole number before sending anything; `0` or a negative number is
@@ -653,10 +652,12 @@ file in the repository.
   `--jira-project 'OPS:type = Bug'`. A key holds no colon, so the first one
   ends it. Repeat the flag to sync several projects, up to 50.
   `--jira-jql` narrows a binding's only project, and is refused when the
-  binding has several. `--jira-mapping` overrides the status mapping with a
-  JSON object of `overrides` (`close_completed`, `close_not_planned`,
-  `close_duplicate`, `reopen`), `duplicate_resolutions` and
-  `not_planned_resolutions`.
+  binding has several.
+
+`--jira-mapping` is **deprecated** and hidden from `--help`: it configured
+how vincent wrote closes back to Jira, and nothing is written back any more.
+It is still accepted, with a deprecation warning, and ignored; a later
+release removes it.
 
 The Jira credential is never a flag or a project field: the daemon reads it
 from the environment variables
@@ -665,11 +666,12 @@ from the environment variables
 you leave out keeps its current value.
 
 Changing the effective provider, the Jira site or the set of Jira projects is
-a rebind. The previous source's imported issues are kept, are marked
-`missing`, and are no longer written back — except the issues of the Jira
-projects the binding still names on the same site, which stay live. Its sync
-record is reset, so a project you add is imported from scratch. Changing only
-a project's JQL, the projects' order or `--jira-mapping` is not a rebind. A project bound to
+a rebind. The previous source's imported issues are kept and marked
+`unbound` — no longer watched for upstream changes, and not re-pullable —
+except the issues of the Jira projects the binding still names on the same
+site, which stay live. Its sync record is reset, so a project you add is
+imported from scratch. Changing only a project's JQL or the projects' order
+is not a rebind. A project bound to
 `none` reports the sync reason `source_not_github`. One bound to `jira` is
 synced on [`jira.poll_interval`](configuration.md#jira), and reports
 `no_credential` until both credential variables are set; `vincent jira status`
@@ -3913,13 +3915,15 @@ when it has one), lane (with the same handoff marker and ` !` attention marker a
 [`issue ls`](#vincent-issue-ls)), project, kind, priority, labels, author, a
 `handoff` line — the marker, then the handoff and its task when it names
 them — when the issue has a marker, and — for an
-imported issue — its `owner/repo#N` source, URL and when it last synced, then
+imported issue — its `owner/repo#N` source, URL and when the sync last
+looked at it upstream (with `(unbound)` when a rebind left it unwatched), then
 how many tasks it started with the ids still active, the actions it allows,
 its body, and its discussion thread oldest first — each comment under an
-author-and-time line, a mirrored comment marked with its provider's id —
-`(github)`. The `source` row is the reference the daemon renders
-(`owner/repo#N`).
-`--json` prints the full issue, without the thread.
+author-and-time line, a comment copied from the tracker marked with its
+provider's id — `(github)`. The `source` row is the reference the daemon
+renders (`owner/repo#N`).
+`--json` prints the full issue, without the thread; an imported issue's
+[upstream note](../guides/issues.md#imported-issues) is its `source.note`.
 
 ### `vincent issue add`
 
@@ -3970,10 +3974,9 @@ $ vincent issue edit 12 --priority 1
 Error: issue 12 changed since it was read; re-run the command to apply the edit on top of the current version
 ```
 
-An imported issue's title, body and labels mirror its tracker
-(GitHub or Jira) and are refused; the
-command prints the daemon's message and then which fields are editable on that
-issue (its kind and priority).
+An imported issue (GitHub or Jira) is edited like a local one: the change
+stays in vincent and is never written to its tracker. To take the tracker's
+version back, use [`vincent issue refresh`](#vincent-issue-refresh).
 
 ### `vincent issue comment`
 
@@ -3982,12 +3985,9 @@ vincent issue comment <id> (--body B | --body-file PATH|-) [--json]
 ```
 
 Adds a comment to an issue's thread. The daemon records you as its author;
-no flag sets it. An issue imported from GitHub or Jira has a read-only mirror of its
-thread there, so a comment on it is refused while its remote is live, as an
-edit of its title is. The one exception is a workflow step of a live handoff
-[granted](#vincent-handoff-start) `issue.comment` on that issue: its comment
-is posted to the issue's tracker. `--body-file`
-reads the comment from a file, or from stdin with `-`.
+no flag sets it. On an issue imported from GitHub or Jira the comment stays
+in vincent beside the ones copied from the tracker; it is never posted
+there. `--body-file` reads the comment from a file, or from stdin with `-`.
 
 ### `vincent issue close`
 
@@ -3997,7 +3997,9 @@ vincent issue close <id> [--reason completed|not_planned|duplicate] [--duplicate
 
 Closes an open issue. `--reason` defaults to `completed`. `--duplicate-of`
 names the issue this one duplicates; the daemon requires `--reason duplicate`
-with it and an issue in the same project.
+with it and an issue in the same project. On an imported issue the close
+stays in vincent — the GitHub issue or Jira ticket is not touched — and it
+clears the issue's upstream note.
 
 ### `vincent issue ready`
 
@@ -4031,7 +4033,40 @@ issue that is not in `hand_off` (`issue_not_hand_off`).
 vincent issue reopen <id> [--json]
 ```
 
-Reopens a closed issue.
+Reopens a closed issue. Like a close, it stays in vincent and clears an
+imported issue's upstream note.
+
+### `vincent issue refresh`
+
+```sh
+vincent issue refresh <id> [--yes] [--json]
+```
+
+Re-pulls an imported issue from its tracker: reads it now, replaces its
+title, description and labels with the tracker's, appends the comments added
+there since (and updates ones copied before), and clears its
+[upstream note](../guides/issues.md#imported-issues). Your own comments and
+the issue's state are never touched, and nothing is written to the tracker.
+It prints `re-pulled` and the issue.
+
+It overwrites local edits, so on a terminal it asks `Re-pull? [y/N]` first;
+anywhere else — a script, a workflow step — it refuses and exits 1 unless
+`--yes` is given. The daemon refuses, and the command exits 1, for a local
+issue or one a rebind left unbound (`issue_not_imported`), while the
+provider is switched off (`source_unavailable`), when the tracker no longer
+lets vincent read the issue (`upstream_unreadable`) and when the read fails
+(`upstream_failed`); nothing changes then.
+
+### `vincent issue dismiss`
+
+```sh
+vincent issue dismiss <id> [--json]
+```
+
+Clears an imported issue's upstream note — the one the sync raised when the
+issue was closed, reopened or edited on its tracker — and changes nothing
+else. It prints `dismissed the upstream note on` and the issue. The next
+change upstream raises the note again.
 
 ### `vincent issue delete`
 
@@ -4044,8 +4079,8 @@ daemon refuses only an issue one of whose main or side tasks has not finished
 (`issue_has_live_main_task`); the command then names that task. Otherwise
 nothing refuses an issue delete, so `--force` is the confirmation:
 without it the command exits 1 saying the delete is permanent, sends nothing,
-and never prompts. It never touches GitHub — an imported issue stays as it is
-upstream — and it leaves a tombstone so the next sync does not import the
+and never prompts. It never touches GitHub or Jira — an imported issue stays
+as it is upstream — and it leaves a tombstone so the next sync does not import the
 issue again. `--json` emits one entry per id with `id`, `deleted` and, on a
 failure, `error`; exit is 1 if any id failed.
 
@@ -4088,7 +4123,6 @@ last synced      2026-10-02T11:15:00+02:00
 ok               yes
 reason           -
 import complete  yes
-state writes     0 pending, 0 failed, 0 conflict
 sync             requested
 ```
 
@@ -4097,15 +4131,9 @@ sync             requested
 `acme.atlassian.net/PROJ`. Both read `-` for a project with no issue source,
 and `source` does while no repository is known.
 
-`state writes` counts the issues whose newest
-[state write-back](api.md#state-write-back) is waiting, gave up, or lost to a
-change on its provider. A Jira write that no single transition achieves gives
-up with `no_transition`, `ambiguous_transition` or `transition_needs_fields`
-([Jira write-back](api.md#jira-write-back)), which the issue's `sync` block
-names. Run from inside a workflow step or a chat agent — where
-`VINCENT_TASK_ID` or `VINCENT_CHAT_ID` is set — every `vincent` command marks
-its requests as an agent's, so it may not close, reopen or comment on an issue
-imported from GitHub or Jira unless its task is a live handoff granted that.
+A sync imports the issues it has not seen and only compares the ones it has:
+an imported issue is never changed by it, and nothing is written back (see
+[Imported issues](../guides/issues.md#imported-issues)).
 
 `reason` uses the sync vocabulary of the [API](api.md#issue-sync) —
 `github_disabled` (GitHub's switch), `disabled` (Jira's), `poll_disabled`, `pending`, `origin_changed`,
@@ -4123,8 +4151,8 @@ unknown project exits `1`.
 
 Tasks created from GitHub issues before the issue set existed were backfilled
 into it on upgrade, as imported issues that have never been synced. The first
-sync that finds each one on GitHub adopts it and takes GitHub's state, writing
-nothing back. One whose repository is not the project's bound `repo` —
+sync that finds each one on GitHub adopts it, keeping the backfilled state
+and raising its upstream note if GitHub's differs. One whose repository is not the project's bound `repo` —
 `origin` was re-pointed since — is never matched, and stays as it was
 backfilled.
 
@@ -4160,11 +4188,14 @@ handoff and the issues it claimed.
   `--label` must) and `--max`, at least `1`, caps them. The most urgent come first — priority
   1 through 4, then issues with none — then the oldest delivery. A selection that
   finds nothing exits 1. Ids and the selection flags cannot be combined.
-- **`--grant`** gives the handoff capabilities for forge writes —
-  `issue.comment`, `issue.close`, `pull.create`, `pull.comment`, `pull.merge`,
-  `pull.close`, `checks.rerun` — repeated or comma-separated. Only a human may
-  give one: run from a workflow step it is refused. The handoff's task may then
-  make those writes on its own items and pull requests; nothing else may.
+- **`--grant`** gives the handoff capabilities for GitHub writes —
+  `pull.create`, `pull.comment`, `pull.merge`, `pull.close`, `checks.rerun` —
+  repeated or comma-separated. Only a human may give one: run from a workflow
+  step it is refused. The handoff's task may then make those writes on its own
+  items' pull requests; nothing else may. Closing and commenting on issues
+  need no grant. The retired `issue.comment` and `issue.close` are still
+  accepted and dropped, with a warning in the daemon log, until a later
+  release refuses them.
 - **The task options** are `vincent task add`'s. The task is a root task with
   no issue, cut from the project's base branch; `--title` defaults to one
   naming how many issues it claims.
@@ -4214,15 +4245,14 @@ each issue first.
   a new side task merged back into the issue's main branch, on that task's
   workflow unless `--workflow` names another.
 - `wait` keeps the claim after the handoff's task settles; closing the issue
-  records it delivered.
+  in vincent records it delivered (a close on its tracker does not).
 - `release` drops the claim; the issue stays eligible for a later handoff.
 
 Each command is all or nothing: one refused item or side effect — an item
-already delivered, returned or released with another outcome, a workflow step closing or
-commenting on an issue imported from GitHub or Jira without its handoff's grant, a
-follow-up its task cannot take — records nothing for any of them. The
-handoff's own task, granted `issue.close` or `issue.comment`, may close or
-comment on its imported items; those writes are queued for the issue's tracker.
+already delivered, returned or released with another outcome, a
+follow-up its task cannot take — records nothing for any of them. A verb's
+`--close` and `--comment-file` change vincent's issue only, imported or not,
+and are never written to its tracker.
 Repeating an item's own outcome succeeds and changes nothing for it, its
 `--comment-file` and `--close` included. When the handoff's task settles,
 every item still unresolved is released.

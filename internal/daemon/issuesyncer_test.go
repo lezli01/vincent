@@ -333,38 +333,45 @@ func TestIssueSyncLoopTiming(t *testing.T) {
 	})
 }
 
-// TestOutboxRegistryKeyedByProvider: a Jira row never drains under GitHub's
-// gate — no_client with Jira on and no source, disabled with Jira off — and
-// a GitHub row is never held by `jira.enabled: false`.
-func TestOutboxRegistryKeyedByProvider(t *testing.T) {
+// TestIssueSourcesKeyedByProvider: the re-pull's registry (task 172
+// decision 10) answers each provider under its own gates — no_client with
+// Jira on and no source, disabled with Jira off — and GitHub is never held
+// by `jira.enabled: false`. An unknown provider is no_client.
+func TestIssueSourcesKeyedByProvider(t *testing.T) {
 	f := newFixture(t, "https://github.com/octo/repo.git")
-	o := NewIssueOutbox(f.store, func() config.Config { return f.cfg }, f.client,
-		slog.New(slog.NewTextHandler(io.Discard, nil)))
+	cfg := func() config.Config { return f.cfg }
+	sources := issueSources(cfg, f.client, nil)
 
-	if src, hold := o.byProvider(issuesource.ProviderJira); src != nil || hold != outboxReasonNoClient {
-		t.Errorf("jira row, GitHub and Jira on, no Jira source: %v, %q; want no_client", src, hold)
+	if src, why := sources(issuesource.ProviderJira); src != nil || why != sourceReasonNoClient {
+		t.Errorf("jira, GitHub and Jira on, no Jira source: %v, %q; want no_client", src, why)
 	}
-	if src, hold := o.byProvider(issuesource.ProviderGitHub); src == nil || hold != "" {
-		t.Errorf("github row, both on: %v, %q", src, hold)
+	if src, why := sources(issuesource.ProviderGitHub); src == nil || why != "" {
+		t.Errorf("github, both on: %v, %q", src, why)
+	}
+	if src, why := sources("gitlab"); src != nil || why != sourceReasonNoClient {
+		t.Errorf("unknown provider: %v, %q; want no_client", src, why)
 	}
 
 	f.cfg.Jira.Enabled = false
-	if src, hold := o.byProvider(issuesource.ProviderGitHub); src == nil || hold != "" {
-		t.Errorf("github row held by jira.enabled false: %q", hold)
+	if src, why := sources(issuesource.ProviderGitHub); src == nil || why != "" {
+		t.Errorf("github held by jira.enabled false: %q", why)
 	}
-	if src, hold := o.byProvider(issuesource.ProviderJira); src != nil || hold != outboxReasonDisabled {
-		t.Errorf("jira row, Jira off: %v, %q; want disabled", src, hold)
+	if src, why := sources(issuesource.ProviderJira); src != nil || why != sourceReasonDisabled {
+		t.Errorf("jira, Jira off: %v, %q; want disabled", src, why)
 	}
 
 	f.cfg.Jira.Enabled = true
 	f.cfg.GitHub.Enabled = false
 	stub := newStubSource()
-	o.WithJiraSource(stub)
-	if src, hold := o.byProvider(issuesource.ProviderJira); src != stub || hold != "" {
-		t.Errorf("jira row, GitHub off, Jira source wired: %v, %q", src, hold)
+	sources = issueSources(cfg, f.client, stub)
+	if src, why := sources(issuesource.ProviderJira); src != stub || why != "" {
+		t.Errorf("jira, GitHub off, Jira source wired: %v, %q", src, why)
 	}
-	if src, hold := o.byProvider(issuesource.ProviderGitHub); src != nil || hold != outboxReasonDisabled {
-		t.Errorf("github row, GitHub off: %v, %q; want disabled", src, hold)
+	if src, why := sources(issuesource.ProviderGitHub); src != nil || why != sourceReasonDisabled {
+		t.Errorf("github, GitHub off: %v, %q; want disabled", src, why)
+	}
+	if src, why := issueSources(cfg, nil, stub)(issuesource.ProviderGitHub); src != nil || why != sourceReasonDisabled {
+		t.Errorf("github, GitHub off and no client: %v, %q; want disabled", src, why)
 	}
 }
 

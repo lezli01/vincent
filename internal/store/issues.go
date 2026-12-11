@@ -94,9 +94,6 @@ type Issue struct {
 	ClosedAt        *time.Time
 	Labels          []string     // names, sorted case-insensitively
 	Remote          *IssueRemote // nil for a local issue
-	// Sync is the issue's newest state write-back that was not superseded
-	// (task 130.10); nil when it never had one.
-	Sync *IssueOutbox
 	// Active is whether any root task created from the issue is not
 	// taskstate.Settled; TaskCount is how many root tasks there are. Lanes
 	// never count (decision 5): a twenty-lane tree is one piece of work.
@@ -108,8 +105,9 @@ type Issue struct {
 	// Lane == LaneInProgress.
 	Lane issuestate.Lane
 	// Attention is whether some root task is waiting on a person
-	// (taskstate.NeedsHuman, decision 3). It is computed for a closed issue
-	// too: closing does not answer a task's question.
+	// (taskstate.NeedsHuman, decision 3), or the issue carries a raised
+	// upstream note (task 172 decision 8). It is computed for a closed
+	// issue too: closing does not answer a task's question.
 	Attention bool
 	// MainWorktree is the issue's main branch and its occupant (task 134
 	// decisions 2, 8), derived from its main-role tasks in the same query
@@ -130,7 +128,9 @@ type Issue struct {
 
 // IssueRemote is an imported issue's link to its source (decision 2). A nil
 // IssueID is a tombstone: the issue was deleted, and sync must not import
-// the key again (decision 6).
+// the key again (decision 6). The link carries no authority over the issue
+// (task 172): Upstream is what the poll last saw there, and Note what moved
+// since the note was last cleared.
 type IssueRemote struct {
 	ID                        int64
 	IssueID                   *int64 // nil = tombstone
@@ -140,9 +140,11 @@ type IssueRemote struct {
 	URL, RemoteJSON           string
 	RemoteUpdatedAt, SyncedAt *time.Time
 	Suppressed                bool
-	// Status is what the last sweep learned of the remote (task 130.8):
-	// RemoteStatusLive, RemoteStatusMoved or RemoteStatusMissing.
-	Status string
+	// Status is RemoteStatusLive, or RemoteStatusUnbound when a rebind left
+	// the remote outside the project's binding (task 172 decision 14).
+	Status   string
+	Upstream Upstream
+	Note     UpstreamNote
 }
 
 // Label is one entry of a project's label catalogue (decision 4). Source is
@@ -245,7 +247,9 @@ func issueSelect() string {
 		` + markerHandoffColumn("task_id").sql + `,
 		` + markerTaskPausedExpr().sql + `,
 		r.id, r.issue_id, r.project_id, r.provider, r.remote_key, r.repo, r.number, r.url,
-		r.remote_json, r.remote_updated_at, r.synced_at, r.suppressed, r.remote_status
+		r.remote_json, r.remote_updated_at, r.synced_at, r.suppressed, r.remote_status,
+		r.upstream_title, r.upstream_body, r.upstream_labels, r.upstream_state, r.upstream_status,
+		r.note_state, r.note_status, r.note_changed, r.note_at
 	FROM issues i LEFT JOIN issue_remotes r ON r.issue_id = i.id`
 }
 
@@ -288,6 +292,10 @@ func scanIssue(r rowScanner) (*Issue, error) {
 		rRemoteUpdated, rSynced             sql.NullString
 		rSuppressed                         sql.NullBool
 		rStatus                             sql.NullString
+		upTitle, upBody, upLabels, upState  sql.NullString
+		upStatus, noteState, noteStatus     sql.NullString
+		noteChanged                         sql.NullBool
+		noteAt                              sql.NullString
 		delivery                            sql.NullString
 		marker                              sql.NullString
 		markerHandoff, markerTask           sql.NullInt64
@@ -299,7 +307,8 @@ func scanIssue(r rowScanner) (*Issue, error) {
 		&mainOccupantState, &mainChatOccupant, &iss.SideActive, &iss.MergeBacksPending, &delivery,
 		&marker, &markerHandoff, &markerTask, &markerPaused,
 		&rID, &rIssueID, &rProjectID, &rProvider, &rKey, &rRepo, &rNumber, &rURL,
-		&rJSON, &rRemoteUpdated, &rSynced, &rSuppressed, &rStatus); err != nil {
+		&rJSON, &rRemoteUpdated, &rSynced, &rSuppressed, &rStatus,
+		&upTitle, &upBody, &upLabels, &upState, &upStatus, &noteState, &noteStatus, &noteChanged, &noteAt); err != nil {
 		return nil, err
 	}
 	iss.State = issuestate.State(state)
@@ -351,6 +360,16 @@ func scanIssue(r rowScanner) (*Issue, error) {
 			RemoteJSON: rJSON.String,
 			Suppressed: rSuppressed.Bool,
 			Status:     rStatus.String,
+			Upstream: Upstream{
+				Title: upTitle.String, Body: upBody.String, Labels: decodeLabelNames(upLabels.String),
+				State: issuestate.Normalize(issuestate.State(upState.String)), Status: upStatus.String,
+			},
+		}
+		if rem.Note, err = scanNote(noteState.String, noteStatus.String, noteChanged.Bool, noteAt); err != nil {
+			return nil, err
+		}
+		if rem.Note.Raised() {
+			iss.Attention = true
 		}
 		if rIssueID.Valid {
 			rem.IssueID = &rIssueID.Int64
@@ -381,9 +400,6 @@ func getIssue(ctx context.Context, q issueQuerier, id int64) (*Issue, error) {
 		return nil, fmt.Errorf("get issue %d: %w", id, err)
 	}
 	if err := loadIssueLabels(ctx, q, []*Issue{iss}); err != nil {
-		return nil, err
-	}
-	if err := loadIssueSync(ctx, q, []*Issue{iss}); err != nil {
 		return nil, err
 	}
 	return iss, nil
@@ -488,9 +504,6 @@ func (s *Store) ListIssues(ctx context.Context, f IssueFilter) ([]*Issue, error)
 		return nil, fmt.Errorf("list issues: %w", err)
 	}
 	if err := loadIssueLabels(ctx, s.db, out); err != nil {
-		return nil, err
-	}
-	if err := loadIssueSync(ctx, s.db, out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -824,67 +837,59 @@ func applyLabelPatch(cur []string, p IssuePatch) []string {
 // same project (ErrInvalidDuplicateOf); reopening clears all three. A sync
 // no-op returns the issue unchanged and announces nothing.
 //
-// A human's or an agent's move of an issue with a live GitHub remote also
-// enqueues its write-back in the same transaction (task 130.10), so the
-// change, its event and the promise to send it commit together; the
-// OnIssueOutboxEnqueued callback is told after the commit.
+// Nothing is written to the issue's tracker, imported or not (task 172
+// decision 1). A close or reopen does clear an imported issue's upstream
+// note (decision 8): the person has acted on whatever it said.
 func (s *Store) TransitionIssue(ctx context.Context, id int64, action issuestate.Action, reason issuestate.Reason, duplicateOf *int64, by issuestate.Actor) (*Issue, error) {
 	if err := checkActor(by); err != nil {
 		return nil, err
 	}
-	enqueued := false
 	err := s.writeIssueEvents(ctx, func(tx *sql.Tx) ([]*Event, error) {
-		evs, enq, err := transitionIssueTx(ctx, tx, id, action, reason, duplicateOf, by, true)
-		enqueued = enq
-		return evs, err
+		return transitionIssueTx(ctx, tx, id, action, reason, duplicateOf, by, true)
 	})
 	if err != nil {
 		return nil, err
-	}
-	if enqueued {
-		s.kickOutbox()
 	}
 	return s.GetIssue(ctx, id)
 }
 
 // transitionIssueTx is TransitionIssue's body inside the caller's
-// transaction: the issue events it returns are not yet appended, and
-// enqueued says whether a write-back was queued, so the caller kicks the
-// outbox after its commit. With resolveWaiting, a close also resolves the
+// transaction: the issue events it returns are not yet appended. With
+// resolveWaiting, a close also resolves the
 // issue's `waiting` handoff item as delivered by the closing actor (task
 // 137.6) — how an imported `Closes #N` ends a waiting item; a handoff verb
 // that closes the issue itself passes false and writes its own outcome.
 func transitionIssueTx(
 	ctx context.Context, tx *sql.Tx, id int64, action issuestate.Action, reason issuestate.Reason,
 	duplicateOf *int64, by issuestate.Actor, resolveWaiting bool,
-) ([]*Event, bool, error) {
+) ([]*Event, error) {
 	cur, err := getIssue(ctx, tx, id)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	from := issuestate.Normalize(cur.State)
 	to, noop, ok := issuestate.Next(from, action, by)
 	if !ok {
-		return nil, false, fmt.Errorf("issue %d: %s from %s by %s: %w", id, action, from, by, ErrInvalidIssueAction)
+		return nil, fmt.Errorf("issue %d: %s from %s by %s: %w", id, action, from, by, ErrInvalidIssueAction)
 	}
 	resolved, err := issuestate.ResolveReason(action, reason)
 	if err != nil {
-		return nil, false, fmt.Errorf("issue %d: %w", id, err)
+		return nil, fmt.Errorf("issue %d: %w", id, err)
 	}
 	if duplicateOf != nil {
 		if to != issuestate.Closed || resolved != issuestate.Duplicate {
-			return nil, false, fmt.Errorf("issue %d: duplicate_of without a duplicate close: %w", id, ErrInvalidDuplicateOf)
+			return nil, fmt.Errorf("issue %d: duplicate_of without a duplicate close: %w", id, ErrInvalidDuplicateOf)
 		}
 		if err := checkDuplicateOfTx(ctx, tx, cur, *duplicateOf); err != nil {
-			return nil, false, err
+			return nil, err
 		}
 	}
 	if noop {
-		return nil, false, nil
+		return nil, nil
 	}
 	watch, err := watchIssueLaneTx(ctx, tx, id, cur.ProjectID)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	now := formatTime(time.Now())
 	if to == issuestate.Closed {
@@ -899,11 +904,10 @@ func transitionIssueTx(
 			WHERE id = ?`, string(to), now, id)
 	}
 	if err != nil {
-		return nil, false, fmt.Errorf("transition issue %d: %w", id, err)
+		return nil, fmt.Errorf("transition issue %d: %w", id, err)
 	}
-	enqueued, err := enqueueStateWriteTx(ctx, tx, cur, to, resolved, duplicateOf, by, time.Now())
-	if err != nil {
-		return nil, false, err
+	if _, err := clearNoteTx(ctx, tx, id); err != nil {
+		return nil, err
 	}
 	extra := map[string]any{"from": string(from), "to": string(to), "reason": string(resolved)}
 	if duplicateOf != nil {
@@ -911,22 +915,22 @@ func transitionIssueTx(
 	}
 	ev, err := issueEvent(EventIssueStateChanged, cur.ProjectID, id, by, issueHandoffExtra(ctx, extra))
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	// After the state event, in the same commit (task 134.6 decision 4).
 	lane, err := watch.changedTx(ctx, tx, nil, by)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	evs := []*Event{ev, lane}
 	if to == issuestate.Closed && resolveWaiting {
 		waited, err := resolveWaitingOnCloseTx(ctx, tx, id, HandoffOutcomeBy(by))
 		if err != nil {
-			return nil, false, err
+			return nil, err
 		}
 		evs = append(evs, waited...)
 	}
-	return evs, enqueued, nil
+	return evs, nil
 }
 
 // checkDuplicateOfTx refuses a duplicate_of that names the issue itself, no
@@ -1031,50 +1035,35 @@ func (s *Store) AddIssueComment(ctx context.Context, issueID int64, author, body
 	}
 	now := time.Now()
 	c := &IssueComment{IssueID: issueID, Author: author, Body: body, RemoteKey: remoteKey, CreatedAt: now, UpdatedAt: now}
-	enqueued := false
 	err := s.writeIssue(ctx, func(tx *sql.Tx) (*Event, error) {
-		ev, enq, err := addIssueCommentTx(ctx, tx, c, by)
-		enqueued = enq
-		return ev, err
+		return addIssueCommentTx(ctx, tx, c, by)
 	})
 	if err != nil {
 		return nil, err
-	}
-	if enqueued {
-		s.kickOutbox()
 	}
 	return c, nil
 }
 
 // addIssueCommentTx inserts c inside the caller's transaction, fills its
-// id, and returns its issue.comment_added event, not yet appended, and
-// whether it enqueued an add_comment outbox row the caller must kick.
-func addIssueCommentTx(ctx context.Context, tx *sql.Tx, c *IssueComment, by issuestate.Actor) (*Event, bool, error) {
+// id, and returns its issue.comment_added event, not yet appended. A
+// comment stays in vincent, whoever wrote it (task 172 decision 4).
+func addIssueCommentTx(ctx context.Context, tx *sql.Tx, c *IssueComment, by issuestate.Actor) (*Event, error) {
 	cur, err := getIssue(ctx, tx, c.IssueID)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO issue_comments (issue_id, author, body, remote_key, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?)`,
 		c.IssueID, c.Author, c.Body, nullString(c.RemoteKey), formatTime(c.CreatedAt), formatTime(c.UpdatedAt))
 	if err != nil {
-		return nil, false, fmt.Errorf("insert issue comment: %w", err)
+		return nil, fmt.Errorf("insert issue comment: %w", err)
 	}
 	if c.ID, err = res.LastInsertId(); err != nil {
-		return nil, false, fmt.Errorf("insert issue comment: %w", err)
+		return nil, fmt.Errorf("insert issue comment: %w", err)
 	}
-	// A granted handoff's comment on a live GitHub thread is promised to
-	// GitHub in the same commit (task 137.7), crash-first like a close.
-	enqueued := false
-	if c.RemoteKey == "" {
-		if enqueued, err = enqueueCommentWriteTx(ctx, tx, cur, c.ID, by, c.CreatedAt); err != nil {
-			return nil, false, err
-		}
-	}
-	ev, err := issueEvent(EventIssueCommentAdded, cur.ProjectID, c.IssueID, by,
+	return issueEvent(EventIssueCommentAdded, cur.ProjectID, c.IssueID, by,
 		issueHandoffExtra(ctx, map[string]any{"comment_id": c.ID}))
-	return ev, enqueued, err
 }
 
 // ListIssueComments returns an issue's comments, oldest first.
@@ -1112,7 +1101,7 @@ func (s *Store) ListIssueComments(ctx context.Context, issueID int64) ([]*IssueC
 }
 
 // GetIssueComment returns one comment by id; ErrNotFound when it does not
-// exist. The outbox drain reads an add_comment row's body through it.
+// exist.
 func (s *Store) GetIssueComment(ctx context.Context, id int64) (*IssueComment, error) {
 	var (
 		c                IssueComment

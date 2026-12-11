@@ -119,8 +119,10 @@ worktree of its own and be merged back.
 
 Where a project's issues come from is its **issue source**, one per project:
 local only, GitHub — derived from the project's `origin` remote — or a Jira
-Cloud project, bound explicitly. An imported issue is kept in sync with its
-tracker, and a person's close or reopen of it is written back.
+Cloud project, bound explicitly. An imported issue is a snapshot that lives
+its own lifecycle in vincent: nothing is written back to its tracker, and a
+change made there raises an **upstream note** on the issue, which you dismiss
+or answer by re-pulling the tracker's version.
 
 See [Working an issue](../guides/issues.md) and
 [Jira issue sync](../guides/jira.md).

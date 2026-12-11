@@ -12,14 +12,15 @@ import (
 	"github.com/lezli01/vincent/internal/issuestate"
 )
 
-// Remote statuses (task 130.8, spec §5.6): what the last sweep learned of a
-// live remote. Neither moved nor missing deletes anything — the local issue
-// is kept as it was, and a refresh that matches the key again resets the
-// status to live.
+// Remote statuses (task 172 decisions 7, 14, spec §5.6). A remote is live,
+// or unbound: a rebind left it outside the project's binding, so the poll
+// no longer watches it and a re-pull has nowhere to read it from. Binding
+// back and seeing the key again resets it to live. A remote that moved or
+// can no longer be read has no status of its own: moved is followed,
+// missing says nothing (decision 7).
 const (
 	RemoteStatusLive    = ""
-	RemoteStatusMoved   = "moved"   // transferred away; remote_json carries "moved_to"
-	RemoteStatusMissing = "missing" // gone, or no longer readable
+	RemoteStatusUnbound = "unbound"
 )
 
 // IssueSyncState is a project's issue import bookkeeping (task 130.8, spec
@@ -38,15 +39,10 @@ type IssueSyncState struct {
 	OK             bool
 	Reason         string
 	ImportComplete bool
-	// LastFullScanAt paces the sweep for moved and missing remotes;
+	// LastFullScanAt paces the sweep that follows moved remotes;
 	// RateLimitedUntil defers the next attempt; RequestedAt is an
 	// outstanding "sync now" (RequestIssueSync).
 	LastFullScanAt, RateLimitedUntil, RequestedAt *time.Time
-	// CommentWatermark, CommentSince and CommentETag are the comment pass's
-	// own Watermark, Since and ETag (task 130.16, decision 24): it lists a
-	// different endpoint and advances independently of the issue pass.
-	CommentWatermark, CommentSince *time.Time
-	CommentETag                    string
 	// RemoteProjectID is the provider's stable id of the bound project,
 	// recorded the first time a pass resolves it (task 142 decision 13.6,
 	// issuesource.BindingResolver); "" is never resolved, as on every
@@ -61,19 +57,18 @@ type IssueSyncState struct {
 
 const issueSyncColumns = `project_id, provider, repo, watermark, etag, since, last_attempt_at,
 	last_ok_at, ok, reason, import_complete, last_full_scan_at, rate_limited_until, requested_at,
-	comment_watermark, comment_since, comment_etag, remote_project_id, import_cursor`
+	remote_project_id, import_cursor`
 
 func scanIssueSyncState(r rowScanner) (*IssueSyncState, error) {
 	var (
 		st                               IssueSyncState
 		watermark, since, attempt, okAt  sql.NullString
 		fullScan, rateLimited, requested sql.NullString
-		commentWatermark, commentSince   sql.NullString
 		remoteProjectID                  sql.NullString
 	)
 	if err := r.Scan(&st.ProjectID, &st.Provider, &st.Repo, &watermark, &st.ETag, &since, &attempt,
 		&okAt, &st.OK, &st.Reason, &st.ImportComplete, &fullScan, &rateLimited, &requested,
-		&commentWatermark, &commentSince, &st.CommentETag, &remoteProjectID, &st.ImportCursor); err != nil {
+		&remoteProjectID, &st.ImportCursor); err != nil {
 		return nil, err
 	}
 	st.RemoteProjectID = remoteProjectID.String
@@ -88,8 +83,6 @@ func scanIssueSyncState(r rowScanner) (*IssueSyncState, error) {
 		{&st.LastFullScanAt, fullScan},
 		{&st.RateLimitedUntil, rateLimited},
 		{&st.RequestedAt, requested},
-		{&st.CommentWatermark, commentWatermark},
-		{&st.CommentSince, commentSince},
 	} {
 		t, err := parseTimePtr(f.src)
 		if err != nil {
@@ -155,22 +148,19 @@ func (s *Store) PutIssueSyncState(ctx context.Context, st IssueSyncState) error 
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO issue_sync_state (`+issueSyncColumns+`)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (project_id) DO UPDATE SET
 				provider = excluded.provider, repo = excluded.repo, watermark = excluded.watermark,
 				etag = excluded.etag, since = excluded.since, last_attempt_at = excluded.last_attempt_at,
 				last_ok_at = excluded.last_ok_at, ok = excluded.ok, reason = excluded.reason,
 				import_complete = excluded.import_complete, last_full_scan_at = excluded.last_full_scan_at,
 				rate_limited_until = excluded.rate_limited_until,
-				comment_watermark = excluded.comment_watermark, comment_since = excluded.comment_since,
-				comment_etag = excluded.comment_etag,
 				remote_project_id = excluded.remote_project_id, import_cursor = excluded.import_cursor,
 				requested_at = CASE WHEN issue_sync_state.requested_at > excluded.last_attempt_at
 					THEN issue_sync_state.requested_at ELSE excluded.requested_at END`,
 			st.ProjectID, st.Provider, st.Repo, formatTimePtr(st.Watermark), st.ETag, formatTimePtr(st.Since),
 			formatTimePtr(st.LastAttemptAt), formatTimePtr(st.LastOKAt), st.OK, st.Reason, st.ImportComplete,
 			formatTimePtr(st.LastFullScanAt), formatTimePtr(st.RateLimitedUntil), formatTimePtr(st.RequestedAt),
-			formatTimePtr(st.CommentWatermark), formatTimePtr(st.CommentSince), st.CommentETag,
 			nullString(st.RemoteProjectID), st.ImportCursor,
 		); err != nil {
 			return nil, fmt.Errorf("write issue sync state of project %d: %w", st.ProjectID, err)
@@ -269,87 +259,28 @@ func (s *Store) RequestIssueSync(ctx context.Context, projectID int64, provider 
 	return nil
 }
 
-// SetIssueRemoteStatus records what a sweep learned of a remote: live,
-// moved (location, when given, is merged into remote_json as "moved_to") or
-// missing. It never deletes and never touches a tombstone. A live remote
-// whose status changed announces issue.updated {changed: ["remote_status"]}
-// by sync; an unchanged one announces nothing. ErrNotFound for an unknown
-// key.
-func (s *Store) SetIssueRemoteStatus(ctx context.Context, projectID int64, provider, remoteKey, status, location string) error {
-	switch status {
-	case RemoteStatusLive, RemoteStatusMoved, RemoteStatusMissing:
-	default:
-		return fmt.Errorf("unknown remote status %q", status)
-	}
+// RelocateIssueRemote follows the remote keyed (project, provider,
+// remoteKey) to where to says it now lives (task 142.12, task 172 decision
+// 7): it rewrites repo, number, url and — when to.RemoteKey names another
+// key no row of the project holds — remote_key to the issue's new ones,
+// silently: no note, no status. A Jira issue moved to another project
+// keeps its id but changes key and number, so the row then names the issue
+// where it is. It never deletes and never touches a tombstone. A row whose
+// remote fields changed announces issue.updated {changed: ["remote"]} by
+// sync; an unchanged one announces nothing. ErrNotFound for an unknown key.
+func (s *Store) RelocateIssueRemote(ctx context.Context, projectID int64, provider, remoteKey string, to RemoteIssue) error {
 	return s.writeIssue(ctx, func(tx *sql.Tx) (*Event, error) {
 		var (
 			remoteID int64
 			issueID  sql.NullInt64
-			cur      string
-			raw      sql.NullString
+			repo     string
+			number   sql.NullInt64
+			url      sql.NullString
 		)
 		err := tx.QueryRowContext(ctx, `
-			SELECT id, issue_id, remote_status, remote_json FROM issue_remotes
+			SELECT id, issue_id, repo, number, url FROM issue_remotes
 			WHERE project_id = ? AND provider = ? AND remote_key = ?`,
-			projectID, provider, remoteKey).Scan(&remoteID, &issueID, &cur, &raw)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, fmt.Errorf("issue remote %s %q: %w", provider, remoteKey, ErrNotFound)
-		}
-		if err != nil {
-			return nil, fmt.Errorf("read issue remote: %w", err)
-		}
-		if !issueID.Valid {
-			return nil, nil
-		}
-		remoteJSON := raw.String
-		if status == RemoteStatusMoved && location != "" {
-			if remoteJSON, err = mergeMovedTo(raw.String, location); err != nil {
-				return nil, err
-			}
-		}
-		if status == cur && remoteJSON == raw.String {
-			return nil, nil
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE issue_remotes SET remote_status = ?, remote_json = ? WHERE id = ?`,
-			status, nullString(remoteJSON), remoteID); err != nil {
-			return nil, fmt.Errorf("update issue remote status: %w", err)
-		}
-		if status == cur {
-			return nil, nil
-		}
-		return issueEvent(EventIssueUpdated, projectID, issueID.Int64, issuestate.Sync,
-			map[string]any{"changed": []string{"remote_status"}})
-	})
-}
-
-// RelocateIssueRemote records that the remote keyed (project, provider,
-// remoteKey) moved out of its binding to where to says it now lives (task
-// 142.12): in one transaction it marks the row moved, merges location into
-// remote_json as "moved_to", and rewrites repo, number, url and — when
-// to.RemoteKey names another key no row of the project holds — remote_key
-// to the issue's new ones. A Jira issue moved to another project keeps its
-// id but changes key and number, so the row then names the issue where it
-// is; a later listing that returns it at the binding again refreshes it
-// back to live (UpsertRemoteIssue). GitHub's moved path, which learns only
-// a location, is SetIssueRemoteStatus's.
-//
-// It never deletes and never touches a tombstone. A row whose status or
-// remote fields changed announces issue.updated by sync, naming "remote"
-// and, when the status moved, "remote_status"; an unchanged one announces
-// nothing. ErrNotFound for an unknown key.
-func (s *Store) RelocateIssueRemote(ctx context.Context, projectID int64, provider, remoteKey string, to RemoteIssue, location string) error {
-	return s.writeIssue(ctx, func(tx *sql.Tx) (*Event, error) {
-		var (
-			remoteID  int64
-			issueID   sql.NullInt64
-			cur, repo string
-			number    sql.NullInt64
-			url, raw  sql.NullString
-		)
-		err := tx.QueryRowContext(ctx, `
-			SELECT id, issue_id, remote_status, repo, number, url, remote_json FROM issue_remotes
-			WHERE project_id = ? AND provider = ? AND remote_key = ?`,
-			projectID, provider, remoteKey).Scan(&remoteID, &issueID, &cur, &repo, &number, &url, &raw)
+			projectID, provider, remoteKey).Scan(&remoteID, &issueID, &repo, &number, &url)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, fmt.Errorf("issue remote %s %q: %w", provider, remoteKey, ErrNotFound)
 		}
@@ -376,68 +307,31 @@ func (s *Store) RelocateIssueRemote(ctx context.Context, projectID int64, provid
 		if to.URL != "" {
 			newURL = to.URL
 		}
-		remoteJSON := raw.String
-		if location != "" {
-			if remoteJSON, err = mergeMovedTo(raw.String, location); err != nil {
-				return nil, err
-			}
-		}
-		var changed []string
-		if newKey != remoteKey || to.Repo != repo || int64(to.Number) != number.Int64 || newURL != url.String {
-			changed = append(changed, "remote")
-		}
-		if cur != RemoteStatusMoved {
-			changed = append(changed, "remote_status")
-		}
-		if len(changed) == 0 && remoteJSON == raw.String {
+		if newKey == remoteKey && to.Repo == repo && int64(to.Number) == number.Int64 && newURL == url.String {
 			return nil, nil
 		}
 		if _, err := tx.ExecContext(ctx, `
-			UPDATE issue_remotes SET remote_key = ?, repo = ?, number = ?, url = ?, remote_status = ?, remote_json = ?
-			WHERE id = ?`,
-			newKey, to.Repo, remoteNumber(to.Number), newURL, RemoteStatusMoved, nullString(remoteJSON),
-			remoteID); err != nil {
+			UPDATE issue_remotes SET remote_key = ?, repo = ?, number = ?, url = ? WHERE id = ?`,
+			newKey, to.Repo, remoteNumber(to.Number), newURL, remoteID); err != nil {
 			return nil, fmt.Errorf("relocate issue remote: %w", err)
 		}
-		if len(changed) == 0 {
-			return nil, nil
-		}
 		return issueEvent(EventIssueUpdated, projectID, issueID.Int64, issuestate.Sync,
-			map[string]any{"changed": changed})
+			map[string]any{"changed": []string{"remote"}})
 	})
 }
 
-// mergeMovedTo sets "moved_to" in a remote_json object, keeping the rest.
-func mergeMovedTo(raw, location string) (string, error) {
-	obj := map[string]json.RawMessage{}
-	if raw != "" {
-		if err := json.Unmarshal([]byte(raw), &obj); err != nil || obj == nil {
-			// Not an object: replaced, since moved_to is what a reader of a
-			// moved remote needs.
-			obj = map[string]json.RawMessage{}
-		}
-	}
-	loc, err := json.Marshal(location)
-	if err != nil {
-		return "", fmt.Errorf("marshal moved_to: %w", err)
-	}
-	obj["moved_to"] = loc
-	out, err := json.Marshal(obj)
-	if err != nil {
-		return "", fmt.Errorf("marshal remote_json: %w", err)
-	}
-	return string(out), nil
-}
-
 // ListOpenRemoteIssues returns the project's live remotes of the provider
-// whose issue is open and whose status is live — the set a full sweep must
-// still find on the remote (task 130.8). Ordered by remote row id.
+// that were open upstream when the poll last looked — the set a full sweep
+// must still find in the binding's open listing, or follow where it went
+// (task 172 decision 7). The local issue's own state does not matter: it
+// is vincent's. Ordered by remote row id.
 func (s *Store) ListOpenRemoteIssues(ctx context.Context, projectID int64, provider string) (out []IssueRemote, err error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT r.id, r.issue_id, r.project_id, r.provider, r.remote_key, r.repo, r.number, r.url,
 			r.remote_json, r.remote_updated_at, r.synced_at, r.suppressed, r.remote_status
-		FROM issue_remotes r JOIN issues i ON i.id = r.issue_id
-		WHERE r.project_id = ? AND r.provider = ? AND r.remote_status = '' AND i.state = ?
+		FROM issue_remotes r
+		WHERE r.project_id = ? AND r.provider = ? AND r.issue_id IS NOT NULL AND r.remote_status = ''
+			AND r.upstream_state = ?
 		ORDER BY r.id`, projectID, provider, string(issuestate.Open))
 	if err != nil {
 		return nil, fmt.Errorf("list open remote issues: %w", err)
@@ -491,7 +385,7 @@ func (s *Store) RemoteIssueKnown(ctx context.Context, projectID int64, provider,
 
 // ImportedIssueIDs maps each remote key the project has imported from the
 // provider to its vincent issue id: only a live link counts, never a
-// tombstone (decision 6) nor a remote sync found moved or missing. A key
+// tombstone (decision 6) nor an unbound remote (task 172). A key
 // with no such row is absent. It is how a github_issues trigger event names
 // the vincent issue it is about (task 130.15 decision 5).
 func (s *Store) ImportedIssueIDs(ctx context.Context, projectID int64, provider string, keys []string) (map[string]int64, error) {
@@ -545,12 +439,10 @@ func IsPlaceholderRemote(r IssueRemote) bool {
 // provider now reports (task 130 decision 22.3). When in.RemoteKey is
 // unknown in the project and a never-synced placeholder has the same
 // provider, repository (case-insensitively) and number, the placeholder's
-// remote_key becomes in.RemoteKey and the row is refreshed exactly as
-// UpsertRemoteIssue refreshes a live key: content, labels and the remote's
-// state — open to closed and closed to open — synced_at stamped, and one
-// issue.updated by the given actor. The refresh is sync's, so nothing is
-// queued for write-back (task 130.10). A tombstoned placeholder is re-keyed
-// and stays a tombstone.
+// remote_key becomes in.RemoteKey and the row is observed exactly as
+// UpsertRemoteIssue observes a live key: the issue itself is not written
+// (task 172), its upstream snapshot moves to in and any change raises its
+// note. A tombstoned placeholder is re-keyed and stays a tombstone.
 //
 // Only placeholders are matched by number: a remote keyed by a real node
 // id is followed through that id alone (decision 15.5), and a placeholder
@@ -567,13 +459,6 @@ func (s *Store) AdoptPlaceholderRemote(ctx context.Context, in RemoteIssue, by i
 	}
 	if in.Number < 1 || in.Repo == "" {
 		return false, nil
-	}
-	state := issuestate.Normalize(in.State)
-	var reason issuestate.Reason
-	if state == issuestate.Closed {
-		if reason, err = issuestate.ResolveReason(issuestate.RemoteClosed, in.CloseReason); err != nil {
-			return false, err
-		}
 	}
 	err = s.writeIssueEvents(ctx, func(tx *sql.Tx) ([]*Event, error) {
 		var one int
@@ -610,7 +495,7 @@ func (s *Store) AdoptPlaceholderRemote(ctx context.Context, in RemoteIssue, by i
 		if !issueID.Valid {
 			return nil, nil
 		}
-		return refreshRemoteIssueTx(ctx, tx, in, remoteID, issueID.Int64, state, reason, time.Now(), by)
+		return observeRemoteIssueTx(ctx, tx, in, remoteID, issueID.Int64, time.Now(), by)
 	})
 	if err != nil {
 		return false, err

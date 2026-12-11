@@ -1,39 +1,37 @@
 #!/usr/bin/env bash
-# Task 142.18 gate (§5.6, §12.3, §13.2, §13.4): prove via curl alone that
-# vincent's Jira issue sync works end to end against a Jira site served over
-# HTTP — the import, the poll, write-back through the durable outbox, the
-# guards, and the thread.
+# Task 142.18 gate (§5.6, §12.3, §13.2, §13.4), as task 172 amends it: prove
+# via curl alone that vincent's Jira issue sync works end to end against a
+# Jira site served over HTTP — the import, the poll, and an imported issue
+# living its own life: nothing is ever written to Jira, a change there is
+# only noted, and a re-pull is how its content comes in again.
 #
 #    1. the import: VIN-1 and VIN-2, open, `source: jira` with their keys;
 #       the Done VIN-3 is not imported
 #    2. an idle sync over an unchanged corpus records no issue.updated
-#    3. closed in Jira: a Done transition POSTed to the site closes the issue
-#       here, by sync, the reason mapped from the resolution (Won't Do is
-#       not_planned, Done is completed), and nothing is written back
-#    4. a human close is written to Jira once: one transition POST, the
-#       resolution set, and a second sync writes nothing more
-#    5. crash-safe outbox: a close made while the site is unreachable
-#       survives `daemon stop --force` and is delivered once after restart
-#    6. `jira.enabled: false` set over the config API: a sync makes no request
-#    7. a read-only token: the write fails no_write_scope, the local state kept
-#    8. a conflict: Jira's state changed first while a local close was
-#       pending, and Jira's value wins
-#    9. no transition to a done-category status: the close fails
-#       no_transition, the local state kept
-#   10. moved and deleted: `fakejira move` marks the issue moved under its
-#       new key, `fakejira delete` marks it missing — and it stays here
-#   11. the MCP guard: an agent's ungranted close is refused, with no outbox
-#       row and no request
-#   12. the comment mirror: a public comment is mirrored, a restricted one
-#       (POSTed with `visibility`) never is
-#   13. a granted handoff writes back one ADF comment and one transition
-#   14. the daemon restarted without JIRA_API_TOKEN reports no_credential and
+#    3. closed in Jira: a Done transition POSTed to the site leaves the
+#       issue open here, with an upstream note in Jira's own words (Done ·
+#       Won't Do) and one issue.upstream_changed by sync
+#    4. a human close and comment stay here: no request reaches Jira
+#    5. a re-pull: a comment and a close in Jira; the re-pull appends the
+#       comment beside the local one, clears the note and keeps the state
+#    6. `jira.enabled: false` set over the config API: a sync makes no
+#       request, and a re-pull is source_unavailable
+#    7. moved and deleted: `fakejira move` is followed to its new key
+#       silently, `fakejira delete` says nothing, and a re-pull of the
+#       deleted one is upstream_unreadable
+#    8. an agent closes a Jira issue over MCP, and Jira hears nothing
+#    9. the thread: the import copies the public comment only, a later one
+#       waits for a re-pull, and a restricted one (POSTed with `visibility`)
+#       is never copied
+#   10. a handoff's comment and close stay here, and its retired issue
+#       grants are dropped
+#   11. the daemon restarted without JIRA_API_TOKEN reports no_credential and
 #       sends nothing
-#   15. a Jira-bound project whose origin is GitHub: pull-request linking
+#   12. a Jira-bound project whose origin is GitHub: pull-request linking
 #       still works through `gh`, and `gh` is never asked for its issues
 #
-# Scenario 12 asserts only that a comment restricted *before* it is read is
-# never mirrored. A comment mirrored while public and restricted later is
+# Scenario 9 asserts only that a comment restricted *before* it is read is
+# never copied. A comment copied while public and restricted later is
 # task 142's open question 12, which this gate deliberately does not settle.
 #
 # Task-numbered rather than `mN` because this is not a §19 milestone, like
@@ -279,9 +277,6 @@ adf() { jq -cn --arg t "$1" '{type: "doc", version: 1, content: [{type: "paragra
 jira_requests() { if [[ -f "$JREQUESTS" ]]; then tr -d '\r' < "$JREQUESTS"; fi; }
 jira_request_count() { local r; r="$(jira_requests)"; grep -c . <<<"$r" || true; }
 jira_matching() { local r; r="$(jira_requests)"; grep -cE -- "$1" <<<"$r" || true; }
-# A transition or comment POST the daemon made for Jira issue ID (the
-# daemon addresses an issue by its id; the gate's own REST calls use keys).
-daemon_posts() { jira_matching "^POST rest/api/3/issue/$1/$2 2[0-9][0-9]\$"; }
 
 corpus_issue() { # corpus_issue ID -> "status/resolution" as Jira holds it
   jq -r --arg i "$1" '.issues[] | select(.id == $i) | "\(.status)/\(.resolution.name // "")"' "$CORPUS"
@@ -316,7 +311,6 @@ imported_count_is() { [[ "$(imported | jq length)" == "$1" ]]; }
 issue_by_key() { imported | jq -r --arg k "$1" '.[] | select(.source.key == $k) | .id'; }
 issue_field() { api GET "/issues/$1" | jq -r "$2"; }
 field_is() { [[ "$(issue_field "$1" "$2")" == "$3" ]]; } # field_is ID FILTER WANT
-sync_of() { issue_field "$1" '"\(.sync.state)/\(.sync.reason // "")"'; }
 
 # wait_for SECS WHAT COMMAND... polls COMMAND every GATE_POLL for SECS seconds.
 wait_for() {
@@ -403,8 +397,8 @@ if run_scenario 1; then
   rows="$(imported)"
   keys="$(jq -r '[.[].source.key] | sort | join(" ")' <<<"$rows")"
   [[ "$keys" == "VIN-1 VIN-2" ]] || fail "imported [$keys], want VIN-1 VIN-2 (no Done VIN-3)"
-  bad="$(jq -r '[.[] | select(.state != "open" or .source.provider != "jira" or .sync.state != "synced")] | length' <<<"$rows")"
-  [[ "$bad" == "0" ]] || fail "$bad imported issues are not open, jira and synced: $rows"
+  bad="$(jq -r '[.[] | select(.state != "open" or .source.provider != "jira" or .source.note != null)] | length' <<<"$rows")"
+  [[ "$bad" == "0" ]] || fail "$bad imported issues are not open, jira and un-noted: $rows"
   [[ "$(jq -r '.[] | select(.source.key == "VIN-1") | .title' <<<"$rows")" == "Sync Jira issues into vincent" ]] \
     || fail "VIN-1's summary did not become its title: $rows"
   st="$(sync_status)"
@@ -434,61 +428,59 @@ fi
 
 # ---------------------------------------------------------------- scenario 3
 if run_scenario 3; then
-  echo "== scenario 3: closed in Jira"
+  echo "== scenario 3: closed in Jira stays open here, with a note"
   start s3
   one="$(issue_by_key VIN-1)"
   two="$(issue_by_key VIN-2)"
   jira_transition VIN-1 31 "Won't Do"
   jira_transition VIN-2 31 Done
-  wait_for 30 "VIN-1 to close here" field_is "$one" '"\(.state)/\(.close_reason)"' closed/not_planned
-  wait_for 30 "VIN-2 to close here" field_is "$two" '"\(.state)/\(.close_reason)"' closed/completed
-  # The closes' events, whatever their type: each says closed, and by sync.
-  by="$(events issue.created,issue.updated,issue.state_changed | jq -r --argjson a "$one" --argjson b "$two" \
-    '[.[] | .payload | select((.id == $a or .id == $b) and .to == "closed") | "\(.id):\(.by)"] | sort | join(",")')"
-  [[ "$by" == "$(jq -nr --argjson a "$one" --argjson b "$two" '["\($a):sync", "\($b):sync"] | sort | join(",")')" ]] \
-    || fail "the closes' events say [$by], want both closed by sync"
-  sleep 3 # a few ticks: a close read from Jira is not written back
-  [[ "$(daemon_posts 10001 transitions)$(daemon_posts 10002 transitions)" == "00" ]] \
-    || fail "a close read from Jira was written back: $(jira_requests)"
+  wait_for 30 "VIN-1's upstream note" field_is "$one" '.source.note.state // ""' closed
+  wait_for 30 "VIN-2's upstream note" field_is "$two" '.source.note.state // ""' closed
+  # Jira's own words, never a mapped close reason (task 172 decision 16).
+  field_is "$one" '"\(.state)/\(.attention)/\(.source.note.status)"' "open/true/Done · Won't Do" \
+    || fail "VIN-1 after a close in Jira: $(issue_field "$one" '{state, attention, source}')"
+  field_is "$two" '"\(.state)/\(.source.note.status)"' "open/Done · Done" \
+    || fail "VIN-2 after a close in Jira: $(issue_field "$two" '{state, source}')"
+  by="$(events issue.upstream_changed | jq -r --argjson a "$one" --argjson b "$two" \
+    '[.[] | .payload | select(.id == $a or .id == $b) | "\(.id):\(.by):\(.upstream_state)"] | sort | join(",")')"
+  [[ "$by" == "$(jq -nr --argjson a "$one" --argjson b "$two" '["\($a):sync:closed", "\($b):sync:closed"] | sort | join(",")')" ]] \
+    || fail "the upstream events say [$by]"
+  [[ "$(events issue.state_changed | jq length)" == "0" ]] || fail "a close in Jira changed a local state"
   finish
 fi
 
 # ---------------------------------------------------------------- scenario 4
 if run_scenario 4; then
-  echo "== scenario 4: a human close, written to Jira once"
+  echo "== scenario 4: a human close stays here"
   start s4
   one="$(issue_by_key VIN-1)"
   api POST "/issues/$one/close" '{"reason": "completed"}' > /dev/null
-  wait_for 30 "VIN-1's write-back" corpus_is 10001 10002/Done
-  wait_for 30 "VIN-1 to say synced" field_is "$one" .sync.state synced
+  api POST "/issues/$one/comments" '{"body": "Closed in vincent"}' > /dev/null
   sync_now > /dev/null
-  sleep 3 # a second sync and a few ticks: the write is not repeated
-  [[ "$(daemon_posts 10001 transitions)" == "1" ]] \
-    || fail "VIN-1 was transitioned $(daemon_posts 10001 transitions) times, want 1: $(jira_requests)"
-  field_is "$one" '"\(.state)/\(.close_reason)"' closed/completed \
-    || fail "VIN-1 is $(issue_field "$one" '"\(.state)/\(.close_reason)"') after the write"
+  sleep 3 # a sync and a few ticks: nothing is ever sent
+  [[ "$(jira_matching '^POST rest/api/3/issue/')" == "0" ]] || fail "a local write reached Jira: $(jira_requests)"
+  corpus_is 10001 10000/ || fail "VIN-1 in Jira is $(corpus_issue 10001), want it untouched"
+  field_is "$one" '"\(.state)/\(.close_reason)/\(.source.note)"' closed/completed/null \
+    || fail "VIN-1 is $(issue_field "$one" '{state, close_reason, source}')"
   finish
 fi
 
 # ---------------------------------------------------------------- scenario 5
 if run_scenario 5; then
-  echo "== scenario 5: an offline close drains across a forced stop"
+  echo "== scenario 5: a re-pull takes Jira's thread, and leaves the state"
   start s5
   two="$(issue_by_key VIN-2)"
-  echo unreachable > "$JSCENARIO"
-  api POST "/issues/$two/close" '{"reason": "completed"}' > /dev/null
-  wait_for 30 "VIN-2 to say pending" field_is "$two" .sync.state pending
-  corpus_is 10002 10001/ || fail "VIN-2 changed in Jira while it was unreachable: $(corpus_issue 10002)"
-  # A forced stop is the crash: the write is a row, not a goroutine.
-  daemon_down
-  : > "$JSCENARIO"
-  daemon_up
-  # The retry waits out the outbox's backoff after the failed try.
-  wait_for 120 "VIN-2 to say synced after the restart" field_is "$two" .sync.state synced
-  corpus_is 10002 10002/Done || fail "VIN-2 in Jira is $(corpus_issue 10002), want 10002/Done"
-  sleep 3
-  [[ "$(daemon_posts 10002 transitions)" == "1" ]] \
-    || fail "VIN-2 was transitioned $(daemon_posts 10002 transitions) times, want 1: $(jira_requests)"
+  bodies() { api GET "/issues/$1/comments" | jq -r '[.comments[].body] | sort | join("|")'; }
+  api POST "/issues/$two/comments" '{"body": "A local note"}' > /dev/null
+  jira_rest POST issue/VIN-2/comment "$(jq -cn --argjson b "$(adf "Said in Jira")" '{body: $b}')"
+  jira_transition VIN-2 31 Done
+  wait_for 30 "VIN-2's upstream note" field_is "$two" '.source.note.state // ""' closed
+  [[ "$(bodies "$two")" == "A local note" ]] || fail "a Jira comment arrived before a re-pull: $(bodies "$two")"
+  api POST "/issues/$two/refresh" '{}' > /dev/null
+  field_is "$two" '"\(.state)/\(.source.note)/\(.source.remote_state)"' open/null/closed \
+    || fail "VIN-2 after the re-pull: $(issue_field "$two" '{state, source}')"
+  [[ "$(bodies "$two")" == "A local note|Said in Jira" ]] || fail "VIN-2's thread after the re-pull is [$(bodies "$two")]"
+  [[ "$(jira_matching '^POST rest/api/3/issue/10002')" == "0" ]] || fail "a re-pull wrote to Jira: $(jira_requests)"
   finish
 fi
 
@@ -504,6 +496,9 @@ if run_scenario 6; then
   api_raw POST "/projects/$PID/issues/sync" > /dev/null
   one="$(issue_by_key VIN-1)"
   api POST "/issues/$one/close" '{"reason": "completed"}' > /dev/null
+  out="$(api_raw POST "/issues/$one/refresh" '{}')"
+  [[ "$(status_of "$out")" == "409" && "$(body_of "$out" | jq -r .error.details.reason)" == "source_unavailable" ]] \
+    || fail "a re-pull with Jira disabled answered $(status_of "$out"): $(body_of "$out")"
   sleep 4 # several poll intervals: the point is that no request ever comes
   [[ "$(jira_request_count)" == "$lines" ]] \
     || fail "a disabled provider called Jira: $(jira_requests | sed -n "$((lines + 1)),\$p")"
@@ -513,135 +508,80 @@ fi
 
 # ---------------------------------------------------------------- scenario 7
 if run_scenario 7; then
-  echo "== scenario 7: a read-only token keeps the local state"
+  echo "== scenario 7: moved is followed, deleted says nothing"
   start s7
   one="$(issue_by_key VIN-1)"
-  echo read-only > "$JSCENARIO"
-  api POST "/issues/$one/close" '{"reason": "completed"}' > /dev/null
-  wait_for 60 "VIN-1's close to fail" field_is "$one" '"\(.sync.state)/\(.sync.reason)"' failed/no_write_scope
-  field_is "$one" .state closed || fail "a refused write undid the local close: $(issue_field "$one" .state)"
-  corpus_is 10001 10000/ || fail "VIN-1 in Jira is $(corpus_issue 10001), want 10000/"
+  two="$(issue_by_key VIN-2)"
+  "$FAKEJIRA" move --corpus "$(hostpath "$CORPUS")" VIN-1 OPS OPS-7 || fail "fakejira move failed"
+  "$FAKEJIRA" delete --corpus "$(hostpath "$CORPUS")" VIN-2 || fail "fakejira delete failed"
+  # A sync asked for by a human sweeps the open set at once, and follows
+  # the moved issue silently (task 172 decision 7).
+  sync_now > /dev/null
+  wait_for 30 "VIN-1 to be followed to OPS-7" \
+    field_is "$one" '"\(.source.repo)/\(.source.number)/\(.source.url | sub("^.*/browse/"; ""))"' OPS/7/OPS-7
+  field_is "$one" '[.state, .source.status, .source.note] | @json' '["open",null,null]' \
+    || fail "the moved issue is $(issue_field "$one" '{state, source}')"
+  field_is "$two" '[.state, .source.status, .source.note] | @json' '["open",null,null]' \
+    || fail "the deleted issue is $(issue_field "$two" '{state, source}')"
+  imported_count_is 2 || fail "the import lists $(imported | jq length) issues, want 2"
+  out="$(api_raw POST "/issues/$two/refresh" '{}')"
+  [[ "$(status_of "$out")" == "409" && "$(body_of "$out" | jq -r .error.details.reason)" == "upstream_unreadable" ]] \
+    || fail "a re-pull of the deleted issue answered $(status_of "$out"): $(body_of "$out")"
   finish
 fi
 
 # ---------------------------------------------------------------- scenario 8
 if run_scenario 8; then
-  echo "== scenario 8: a conflict, which Jira wins"
+  echo "== scenario 8: an agent closes a Jira issue, locally"
   start s8
   one="$(issue_by_key VIN-1)"
-  echo unreachable > "$JSCENARIO"
-  api POST "/issues/$one/close" '{"reason": "completed"}' > /dev/null
-  wait_for 30 "VIN-1 to say pending" field_is "$one" .sync.state pending
-  # Someone else closes it in Jira, for a different reason, meanwhile.
-  : > "$JSCENARIO"
-  jira_transition VIN-1 31 "Won't Do"
-  wait_for 120 "VIN-1 to say conflict" field_is "$one" .sync.state conflict
-  field_is "$one" '"\(.state)/\(.close_reason)"' closed/not_planned \
-    || fail "VIN-1 did not adopt Jira's value: $(issue_field "$one" '"\(.state)/\(.close_reason)"')"
-  [[ "$(daemon_posts 10001 transitions)" == "0" ]] || fail "a conflicted write was sent anyway: $(jira_requests)"
-  corpus_is 10001 "10002/Won't Do" || fail "VIN-1 in Jira is $(corpus_issue 10001), want 10002/Won't Do"
-  [[ "$(sync_status | jq -r .writes_conflict)" == "1" ]] \
-    || fail "the sync status counts $(sync_status | jq -r .writes_conflict) conflicts, want 1"
+  mcp_init
+  res="$(mcp_call issue_close "$(jq -cn --argjson i "$one" '{id: $i, body: {reason: "completed"}}')")"
+  [[ "$(jq -r .isError <<<"$res")" != "true" ]] || fail "an agent may not close an imported Jira issue: $res"
+  field_is "$one" .state closed || fail "the agent's close of VIN-1 did not take"
+  sleep 3 # a few ticks: nothing follows
+  [[ "$(jira_matching '^POST rest/api/3/issue/')" == "0" ]] || fail "an agent close reached Jira: $(jira_requests)"
   finish
 fi
 
 # ---------------------------------------------------------------- scenario 9
 if run_scenario 9; then
-  echo "== scenario 9: no transition to a done status"
-  scenario_dirs s9
-  # Before the fake serves it: In Progress (10001) loses its edge to Done, so
-  # VIN-2 has no way to a done-category status.
-  jq '(.projects[] | select(.key == "VIN") | .transitions[] | select(.id == "31") | .from) = ["10000"]' \
-    "$CORPUS" > "$CORPUS.edit" && mv -f "$CORPUS.edit" "$CORPUS"
-  jira_up
-  daemon_up
-  jira_project s9/repo
-  two="$(issue_by_key VIN-2)"
-  api POST "/issues/$two/close" '{"reason": "completed"}' > /dev/null
-  wait_for 60 "VIN-2's close to fail" field_is "$two" '"\(.sync.state)/\(.sync.reason)"' failed/no_transition
-  field_is "$two" .state closed || fail "a failed write undid the local close: $(issue_field "$two" .state)"
-  corpus_is 10002 10001/ || fail "VIN-2 in Jira is $(corpus_issue 10002), want 10001/"
-  [[ "$(daemon_posts 10002 transitions)" == "0" ]] || fail "a transition was POSTed anyway: $(jira_requests)"
-  finish
-fi
-
-# --------------------------------------------------------------- scenario 10
-if run_scenario 10; then
-  echo "== scenario 10: moved and deleted"
-  start s10
-  one="$(issue_by_key VIN-1)"
-  two="$(issue_by_key VIN-2)"
-  "$FAKEJIRA" move --corpus "$(hostpath "$CORPUS")" VIN-1 OPS OPS-7 || fail "fakejira move failed"
-  "$FAKEJIRA" delete --corpus "$(hostpath "$CORPUS")" VIN-2 || fail "fakejira delete failed"
-  # A sync asked for by a human sweeps the open set at once.
-  sync_now > /dev/null
-  wait_for 30 "VIN-1 to be marked moved" field_is "$one" .source.status moved
-  wait_for 30 "VIN-2 to be marked missing" field_is "$two" .source.status missing
-  # The new location is the moved issue's repo, number and URL. (Its display
-  # key still reads VIN-1 at the time of writing: recorded on the pull
-  # request as a follow-up, not asserted here.)
-  got="$(issue_field "$one" '"\(.source.repo)/\(.source.number)/\(.source.url | sub("^.*/browse/"; ""))"')"
-  [[ "$got" == "OPS/7/OPS-7" ]] || fail "the moved issue's location is $got, want OPS/7/OPS-7: $(issue_field "$one" .source)"
-  out="$(api_raw GET "/issues/$two")"
-  [[ "$(status_of "$out")" == "200" ]] || fail "a deleted Jira issue was deleted here: HTTP $(status_of "$out")"
-  imported_count_is 2 || fail "the import lists $(imported | jq length) issues, want 2"
-  finish
-fi
-
-# --------------------------------------------------------------- scenario 11
-if run_scenario 11; then
-  echo "== scenario 11: the MCP guard"
-  start s11
-  one="$(issue_by_key VIN-1)"
-  mcp_init
-  res="$(mcp_call issue_close "$(jq -cn --argjson i "$one" '{id: $i, body: {reason: "completed"}}')")"
-  [[ "$(jq -r .isError <<<"$res")" == "true" ]] || fail "an agent closed an imported Jira issue: $res"
-  text="$(jq -r '.content[0].text' <<<"$res")"
-  [[ "$(jq -r .error.details.reason <<<"$text")" == "forge_write_needs_human" ]] \
-    || fail "the refusal is not forge_write_needs_human: $text"
-  field_is "$one" .state open || fail "the refused close closed VIN-1 anyway"
-  sleep 3 # a few ticks: no write follows a refusal
-  [[ "$(sync_of "$one")" == "synced/" ]] || fail "the refusal left a write: $(sync_of "$one")"
-  [[ "$(sync_status | jq -r '.writes_pending + .writes_failed')" == "0" ]] \
-    || fail "the refusal enqueued a write: $(sync_status)"
-  [[ "$(jira_matching '^POST rest/api/3/issue/')" == "0" ]] || fail "a refused agent close reached Jira: $(jira_requests)"
-  finish
-fi
-
-# --------------------------------------------------------------- scenario 12
-if run_scenario 12; then
-  echo "== scenario 12: the comment mirror"
-  start s12
+  echo "== scenario 9: the thread, public comments only"
+  start s9
   one="$(issue_by_key VIN-1)"
   bodies() { api GET "/issues/$1/comments" | jq -r '[.comments[].body] | join("|")'; }
   # The built-in corpus carries a public "First." and an Administrators-only
-  # "Admins only." on VIN-1.
+  # "Admins only." on VIN-1: the import copies the first only.
   wait_for 30 "VIN-1's public comment" eval '[[ "$(bodies "$one")" == *"First."* ]]'
   jira_rest POST issue/VIN-1/comment "$(jq -cn --argjson b "$(adf "Seen in Jira")" '{body: $b}')"
   jira_rest POST issue/VIN-1/comment "$(jq -cn --argjson b "$(adf "Restricted note")" \
     '{body: $b, visibility: {type: "role", value: "Administrators"}}')"
-  wait_for 30 "the new public comment to be mirrored" eval '[[ "$(bodies "$one")" == *"Seen in Jira"* ]]'
   sync_now > /dev/null
   sleep 3
+  [[ "$(bodies "$one")" != *"Seen in Jira"* ]] || fail "a later comment arrived without a re-pull: $(bodies "$one")"
+  api POST "/issues/$one/refresh" '{}' > /dev/null
   got="$(bodies "$one")"
+  [[ "$got" == *"Seen in Jira"* ]] || fail "the re-pull did not take the new public comment: $got"
   [[ "$got" != *"Admins only."* && "$got" != *"Restricted note"* ]] \
-    || fail "a restricted comment was mirrored: $got"
+    || fail "a restricted comment was copied: $got"
   [[ "$(api GET "/issues/$one/comments" | jq '.comments | length')" == "2" ]] \
     || fail "VIN-1's thread is [$got], want the two public comments"
   finish
 fi
 
-# --------------------------------------------------------------- scenario 13
-if run_scenario 13; then
-  echo "== scenario 13: a granted handoff writes a comment and a close back"
-  start s13
+# --------------------------------------------------------------- scenario 10
+if run_scenario 10; then
+  echo "== scenario 10: a handoff closes and comments, and Jira hears nothing"
+  start s10
   two="$(issue_by_key VIN-2)"
   task="$(api POST /tasks "$(jq -cn --argjson p "$PID" --argjson i "$two" \
     '{project_id: $p, workflow: "work", issue_id: $i}')" | jq -r .id)"
   wait_for 60 "task $task to finish" task_state_is "$task" done
   wait_for 30 "VIN-2 to reach hand_off" field_is "$two" .lane hand_off
+  # The retired issue grants are accepted and dropped (task 172 decision 16).
   h="$(api POST /handoffs "$(jq -cn --argjson p "$PID" --argjson i "$two" \
     '{project_id: $p, workflow: "land", issue_ids: [$i], grant: ["issue.comment", "issue.close"]}')")"
+  [[ "$(jq -c .grant <<<"$h")" == "[]" ]] || fail "the handoff's grant is $(jq -c .grant <<<"$h")"
   tid="$(jq -r .task_id <<<"$h")"
   task_done_or_dump() {
     local st
@@ -652,21 +592,19 @@ if run_scenario 13; then
     return 1
   }
   wait_for 60 "handoff task $tid to finish" task_done_or_dump "$tid"
-  field_is "$two" .state closed || fail "the granted close left VIN-2 $(issue_field "$two" .state)"
-  wait_for 60 "VIN-2's write-back" corpus_is 10002 10002/Done
-  wait_for 30 "the handoff comment's write-back" eval '[[ "$(daemon_posts 10002 comment)" == "1" ]]'
-  sleep 3 # a few more ticks: neither write is repeated
-  [[ "$(daemon_posts 10002 transitions)/$(daemon_posts 10002 comment)" == "1/1" ]] \
-    || fail "VIN-2 got $(daemon_posts 10002 transitions) transitions and $(daemon_posts 10002 comment) comments, want 1/1: $(jira_requests)"
-  posted="$(jq -c '[.comments[] | select(.issue == "10002")] | last | .body.type' "$CORPUS")"
-  [[ "$posted" == '"doc"' ]] || fail "the handoff comment reached Jira as $posted, want an ADF doc"
+  field_is "$two" .state closed || fail "the handoff's close left VIN-2 $(issue_field "$two" .state)"
+  [[ "$(api GET "/issues/$two/comments" | jq -r '[.comments[].body] | last')" == "Landed in main." ]] \
+    || fail "the handoff's comment is not on VIN-2's thread"
+  sleep 3 # a few ticks: nothing is written back
+  [[ "$(jira_matching '^POST rest/api/3/issue/')" == "0" ]] || fail "the handoff wrote to Jira: $(jira_requests)"
+  corpus_is 10002 10001/ || fail "VIN-2 in Jira is $(corpus_issue 10002), want it untouched"
   finish
 fi
 
-# --------------------------------------------------------------- scenario 14
-if run_scenario 14; then
-  echo "== scenario 14: no credential, no request"
-  start s14
+# --------------------------------------------------------------- scenario 11
+if run_scenario 11; then
+  echo "== scenario 11: no credential, no request"
+  start s11
   daemon_down
   lines="$(jira_request_count)"
   # The daemon reads the credential from the environment it inherited.
@@ -684,14 +622,14 @@ if run_scenario 14; then
   finish
 fi
 
-# --------------------------------------------------------------- scenario 15
-if run_scenario 15; then
-  echo "== scenario 15: a Jira-bound project with a GitHub origin"
-  scenario_dirs s15
+# --------------------------------------------------------------- scenario 12
+if run_scenario 12; then
+  echo "== scenario 12: a Jira-bound project with a GitHub origin"
+  scenario_dirs s12
   write_config true
   jira_up
   daemon_up
-  jira_project s15/repo "https://github.com/$FAKEGH_REPO.git"
+  jira_project s12/repo "https://github.com/$FAKEGH_REPO.git"
   [[ "$(api GET "/projects/$PID" | jq -r .issue_source.effective)" == "jira" ]] \
     || fail "the project's issue source is $(api GET "/projects/$PID" | jq -c .issue_source)"
   one="$(issue_by_key VIN-1)"

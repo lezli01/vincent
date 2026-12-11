@@ -11,8 +11,8 @@ import (
 )
 
 // TestIssueCommentsOverTheWire round-trips the thread's routes (task
-// 130.16): add and list on a local issue, the 400 for an empty body, and the
-// 409 a mirrored issue answers.
+// 130.16): add and list on a local issue, the 400 for an empty body, and a
+// local comment beside a copied one on an imported issue (task 172).
 func TestIssueCommentsOverTheWire(t *testing.T) {
 	t.Parallel()
 	c, st, pid := newIssuesClient(t)
@@ -60,12 +60,13 @@ func TestIssueCommentsOverTheWire(t *testing.T) {
 	if _, err := st.AddIssueComment(ctx, imported.ID, "octocat", "upstream", "IC_1", issuestate.Sync); err != nil {
 		t.Fatalf("AddIssueComment (sync): %v", err)
 	}
-	_, err = c.AddIssueComment(ctx, imported.ID, "mine")
-	if reason, _, ok := apiclient.IssueConflict(err); !ok || reason != apiclient.IssueReasonMirrored {
-		t.Errorf("comment on a mirrored issue = %v, want 409 %s", err, apiclient.IssueReasonMirrored)
+	mine, err := c.AddIssueComment(ctx, imported.ID, "mine")
+	if err != nil || mine.Remote {
+		t.Errorf("comment on an imported issue = %+v, %v; want a local comment", mine, err)
 	}
-	mirrored, err := c.ListIssueComments(ctx, imported.ID)
-	if err != nil || len(mirrored) != 1 || !mirrored[0].Remote || mirrored[0].RemoteKey != "IC_1" || mirrored[0].Author != "octocat" {
-		t.Errorf("mirrored thread = %+v, %v", mirrored, err)
+	both, err := c.ListIssueComments(ctx, imported.ID)
+	if err != nil || len(both) != 2 || !both[0].Remote || both[0].RemoteKey != "IC_1" || both[0].Author != "octocat" ||
+		both[1].ID != mine.ID {
+		t.Errorf("imported thread = %+v, %v", both, err)
 	}
 }

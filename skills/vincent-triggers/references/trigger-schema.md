@@ -117,14 +117,15 @@ a project with no GitHub remote.
   that moves the issue's lane, and on a close or reopen.
 - **`handoff_changed` is opt-in** the same way. It fires when a handoff
   item's outcome moves; a repeated outcome fires nothing. Its `by` is the
-  item's actor: `handoff`, `human`, `agent`, `task` and `settle` are local,
-  and `sync` — a GitHub close resolving a waiting item — is not.
+  item's actor: `handoff`, `human`, `agent`, `task` and `settle`, all local.
+  A close on the tracker never resolves a waiting item: it raises the
+  issue's upstream note instead, which is `upstream_changed`.
 - **`lane_changed` or `closed`/`reopened`.** Use `closed`/`reopened` when the
   close reason or the state matters (`.Event.reason`). Use `lane_changed`
   when the board move matters: `from_lane: hand_off, lane: done`, or anything
   into or out of `hand_off`. A close fires both, so a trigger names one.
-- **`by`.** `human`, `agent` (a task's agent, over MCP), `sync` (GitHub,
-  through the importer), or `task` — `lane_changed` only, for a move a root
+- **`by`.** `human`, `agent` (a task's agent, over MCP), `sync` (the
+  importer: `opened` for a new import, and `upstream_changed`), or `task` — `lane_changed` only, for a move a root
   task caused. `match: {by: human}` drops a trigger's own echoes, and every
   task-caused move; a hand-off trigger writes `by: task` or omits `by`.
 - **Echo loops on `hand_off`.** A `lane: hand_off` trigger that creates a
@@ -133,9 +134,8 @@ a project with no GitHub remote.
   `dedupe_key: '{{ .Event.issue_id }}:{{ .Event.lane }}'` to fire once per
   issue per lane, with `limits.max_per_hour` as the backstop.
 - **Trust.** `human`, `agent` and `task` changes are trusted. For `sync`
-  changes `labeled` and `unlabeled` are trusted and `opened`, `closed`,
-  `reopened`, `lane_changed` and `handoff_changed` are not — sync moves a
-  lane or resolves a waiting item only through a GitHub close or reopen: a trigger that can match one of those from sync is
+  changes, which since task 172 are only `opened` and `upstream_changed`,
+  are not — anyone who can edit the tracker can cause them: a trigger that can match one of those from sync is
   refused at load without `allowed_actors`, unless `match.by` leaves `sync`
   out. At judge time `allowed_actors` applies to `sync` events only, matched
   against the issue's author; a local person's change is never refused by it.
@@ -344,7 +344,7 @@ action:
 | `title`, `description`, `fields` | As on `create_task`; the title defaults to "Hand off N issues" |
 | `issue_ids` | List of templates, each rendering one issue id (a leading `#` is allowed) or nothing. Empty renders are dropped; when every entry is empty the request still sends `[]` and the delivery lands `refused` — it never falls back to a selection |
 | `select` | Literal, checked at load: `lane` (only `hand_off`), `delivery` (`change`, `reply`, `none`; one or a list), `kind` (one or a list), `labels`, `max` (≥ 1), `order` (only `priority`) |
-| `grant` | Forge-write capabilities: `issue.comment`, `issue.close`, `pull.create`, `pull.comment`, `pull.merge`, `pull.close`, `checks.rerun`. **Arming:** adding one asks in the TUI and is refused by `vincent trigger apply` |
+| `grant` | Forge-write capabilities: `pull.create`, `pull.comment`, `pull.merge`, `pull.close`, `checks.rerun`. The retired `issue.comment` and `issue.close` still load and grant nothing: closing or commenting on an issue is local. **Arming:** adding one asks in the TUI and is refused by `vincent trigger apply` |
 
 - **Exactly one** of `issue_ids` and `select`.
 - **Refused keys.** `issue`, `github_pull`, `merge_back`, `target`, `branch`

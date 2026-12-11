@@ -531,8 +531,7 @@ daemon running.
                              "authenticated": true, "as": "Ada Lovelace" } ],
                 "sync": [ { "project_id": 3, "project": "web", "ok": true,
                             "last_synced_at": "2026-11-05T09:58:00Z",
-                            "import_complete": true, "writes_pending": 0,
-                            "writes_failed": 0, "writes_conflict": 0 } ] },
+                            "import_complete": true } ] },
   "skills":   [ { "name": "vincent-workflows",
                   "description": "Create, edit, review, and validate vincent workflow YAML…",
                   "shipped_version": "1.0.0", "installed_version": "1.0.0",
@@ -836,8 +835,7 @@ from:
 "issue_source": { "provider": "jira", "effective": "jira",
   "jira": { "site": "https://acme.atlassian.net",
             "projects": [ { "key": "ENG", "jql": "labels = backend" },
-                          { "key": "OPS", "jql": "" } ],
-            "mapping": null } }
+                          { "key": "OPS", "jql": "" } ] } }
 ```
 
 `provider` is what is stored: `derive` (the default), `none`, `github` or
@@ -857,10 +855,10 @@ names the field:
 | Field | Rule |
 |---|---|
 | `jira.site` | An absolute `https://` base URL, or `http://` on `localhost`, 127.0.0.0/8 or `[::1]`. No user or password, path, query or fragment. Stored with a lower-cased host and no trailing slash |
-| `jira.projects` | One to 50 Jira projects on the site, each key once. The site, the credential and `mapping` are shared |
+| `jira.projects` | One to 50 Jira projects on the site, each key once. The site and the credential are shared |
 | `jira.projects[i].key` | An uppercase letter, then uppercase letters, digits or underscores |
 | `jira.projects[i].jql` | Optional. One line, no `ORDER BY`, at most 2000 characters. It narrows that project's issues only, and never replaces the project |
-| `jira.mapping` | Optional. An object of `overrides` (`close_completed`, `close_not_planned`, `close_duplicate`, `reopen`), `duplicate_resolutions` and `not_planned_resolutions`. Unknown fields are refused |
+| `jira.mapping` | **Deprecated, ignored.** It configured how vincent wrote closes back to Jira, and nothing is written back any more. A request that still sends it is accepted, the field dropped and a warning logged; responses no longer carry it, and a later release will refuse it |
 
 The single-project spelling, `jira.project_key` with an optional `jira.jql`,
 is still accepted and read as a one-project list. Sending it beside
@@ -872,14 +870,14 @@ name — `JIRA_USER` and `JIRA_API_TOKEN` by default.
 
 Changing the effective provider, `jira.site` or the set of Jira project keys
 is a **rebind**, applied in the update's own transaction. The previous
-source's imported issues are marked `remote_status: missing`, and state
-write-back to them stops — except, when the binding stays on the same Jira
-site, the issues of every project it still names, which stay live. The
-project's [sync status](#issue-sync) starts over, so an added project is
-imported from scratch, and each touched issue sends `issue.updated` with
-`changed: ["remote_status"]`. No issue is deleted, and binding back
-re-imports them and marks them live again. Changing only a `jql`, the
-projects' order or `mapping` is not a rebind. A project bound to `none` or
+source's imported issues are marked `unbound` (`source.status`): no longer
+watched for upstream changes and not re-pullable — except, when the binding
+stays on the same Jira site, the issues of every project it still names,
+which stay live. The project's [sync status](#issue-sync) starts over, so an
+added project is imported from scratch, and each touched issue sends
+`issue.updated` with `changed: ["remote_status"]`. No issue is deleted, and
+binding back marks them live again. Changing only a `jql` or the projects'
+order is not a rebind. A project bound to `none` or
 `jira` is skipped by the GitHub issue import, and its pull requests are still
 linked. A `none` project's sync status reports `source_not_github`; a `jira`
 project is synced by the Jira pass instead.
@@ -983,10 +981,9 @@ false the body carries a `reason` and a human-readable `message`:
 | `moved` | GitHub answered 301: the issue was transferred, or its repository renamed. vincent never follows the redirect |
 
 Those reasons are the whole client-facing vocabulary. `gone` and `moved` come
-from the issue sync's per-issue reads, which record them on the issue as
-`source.status` `missing` and `moved` rather than on any route — though a
-`gone` issue is [deleted](#issue-sync) unless a live task holds it;
-everything else from `pull_exists` down comes only from a write —
+from the issue sync's per-issue reads, which record nothing for them, and
+from a [re-pull](#issues), which answers `upstream_unreadable` with the
+reason in `details.why`; everything else from `pull_exists` down comes only from a write —
 `POST /v1/tasks/{id}/github/pull/create` or one of the routes that
 [act on a linked pull request](#acting-on-a-linked-pull-request). `gh`'s stderr and the
 API's response body never appear in any of these fields — they go to the daemon
@@ -1074,8 +1071,7 @@ calls a provider, and never starts a sync:
   "source": "lezli01/vincent", "provider_name": "GitHub",
   "last_synced_at": "2026-10-02T09:15:00Z", "ok": false,
   "reason": "rate_limited", "import_complete": true,
-  "rate_limited_until": "2026-10-02T10:00:00Z",
-  "writes_pending": 1, "writes_failed": 0, "writes_conflict": 0 }
+  "rate_limited_until": "2026-10-02T10:00:00Z" }
 ```
 
 `provider` is `github`, `jira` or `none`. `enabled` is that provider's
@@ -1115,19 +1111,26 @@ Tasks created from a GitHub issue before the issue set existed (task 035's
 one imported issue per repository and number, linked to every such task, its
 title, body, labels and state taken from the newest snapshot. Those issues have
 never been synced. The first sync that sees each one on GitHub adopts it,
-refreshes its content and takes GitHub's state, and writes nothing back. A
+keeping its backfilled content and state and recording GitHub's as its
+upstream snapshot, so a difference raises its upstream note. A
 backfilled issue whose repository is not the one the project is bound to —
 `origin` was re-pointed since the task was created — is never matched by a
 sync, and stays as it was backfilled.
 
-Once a day, and on every sync now, the importer also sweeps: each issue
-open here that GitHub no longer lists as open is read on its own. Closed
-there is closed here; transferred is marked `moved`; 404 is marked
-`missing`, since a lost grant answers it too. 410 — **deleted on GitHub** —
-deletes the issue here as `DELETE /v1/issues/{id}` would, as actor `sync`,
-leaving the same tombstone so no later sync imports it again. An issue a
-live main or side task holds is refused that delete, as a human's is, and is
-marked `missing` instead.
+A sync **imports** the issues it has not seen, with their whole comment
+thread, and only **observes** the ones it has: an imported issue's title,
+body, labels, state and thread are its own from then on, and nothing is
+written back to the tracker (see [Imported issues](#imported-issues)). An
+observation that finds the issue closed, reopened or edited upstream raises
+its upstream note.
+
+Once a day, and on every sync now, the importer also sweeps: each imported
+issue that was open upstream when it last looked, and that the provider no
+longer lists as open, is read on its own. Closed there raises the note; one
+moved where the provider can still read it (a Jira issue moved to another
+project) is followed silently, its key and URL rewritten; one it cannot read
+— transferred out of reach, deleted, hidden, 404 or 410 — is left exactly as
+it is, and nothing is deleted.
 
 The two config switches take precedence over whatever the importer last
 recorded. None of these is a task's `block_reason`: a sync is not a task, and
@@ -1143,80 +1146,40 @@ served under that provider's switches alone. With a switch off the request is
 recorded, `reason` names the switch, and nothing is imported until it is turned
 back on. A project resolving to `none`, or pinned to `github` on an origin
 that is not a github.com repository, records nothing, and the answer carries
-its derived `not_github` or `source_not_github`. It also wakes the
-[state write-back](#state-write-back). It is not an
+its derived `not_github` or `source_not_github`. It is not an
 [MCP](#mcp) tool. An unknown project is `404` on both.
 
-#### State write-back
+<a id="state-write-back"></a>
+<a id="jira-write-back"></a>
 
-A person's close or reopen of an issue imported from GitHub is written back to
-GitHub. The write is recorded in the same transaction as the change, so it
-survives a crash, and the daemon sends it at once: it reads the GitHub issue
-first, sends the write only if GitHub still holds what vincent last saw, and
-sends nothing if GitHub already holds the new state. If someone changed the
-issue on GitHub in between, GitHub wins: its state is adopted here and the
-write ends `conflict`. Writes are at least a second apart and wait out a rate
-limit. Every issue imported from GitHub carries the outcome:
+#### Imported issues
+
+An issue imported from GitHub or Jira is a snapshot that lives its own
+lifecycle in vincent. **Nothing is written back**: a close, reopen, edit or
+comment — by a person, an agent or a handoff — changes vincent's issue
+only, so there is no write-back state, no `sync` block on an issue and no
+write count on the project. (Releases before this one wrote a person's close
+or reopen back; any write still queued at the upgrade was dropped.)
+
+What the tracker does since is recorded on the issue's `source`:
+`remote_state` and `remote_status` are what upstream last showed, and
+`note` is the **upstream note**, raised when the tracker closed, reopened or
+edited the issue since the import or the last re-pull:
 
 ```json
-"sync": { "state": "failed", "reason": "no_write_scope",
-          "last_synced_at": "2026-10-03T09:15:00Z" }
+"note": { "state": "closed", "status": "Done · Won't Do",
+          "changed": false, "at": "2026-12-11T14:04:00Z" }
 ```
 
-| `state` | Meaning |
-|---|---|
-| `synced` | The issue agrees with GitHub: its last write landed, or it never had one |
-| `pending` | A write is waiting. `reason`, when present, is why it has not gone yet — `disabled` (`github.enabled` is false or `github.poll_interval` is `0`; nothing is called, and it goes when the switch is back on), or a [GitHub reason](#github-issues) it is retrying after: `rate_limited`, `unreachable`, `timeout`, `bad_response`, `no_credential`, `unauthorized` |
-| `failed` | The write gave up; the local state is kept. `reason` is `no_write_scope`, `not_found`, `gone`, `moved`, `forbidden` or `bad_request` — or, for Jira, one of the [transition reasons](#jira-write-back) — or, without a write, `moved`/`gone` for an issue whose remote copy was transferred or deleted, whose state changes stay local |
-| `conflict` | The tracker's value was adopted over the write. `reason: remote_changed` — the issue changed there first, before the write was sent; `reason: resolution_overridden` — the write landed, but the first import after it read closed with another reason (a [Jira post-function](#jira-write-back) rewrote the resolution), and that reason is the issue's now. Only that first read can set it: a reason changed in the tracker after an import has read the write back is a plain remote change, and the write stays `synced`. It stays until the issue's next write |
-
-##### Jira write-back
-
-An issue imported from Jira is written back the same way, under
-[`jira.enabled` and `jira.poll_interval`](configuration.md#jira) instead of
-GitHub's switches: with either off, its writes wait `pending` with `disabled`.
-Jira has no open/closed field, so a close or reopen is a **transition**. The
-daemon lists the transitions the issue offers now and picks the one that lands
-exactly where the change asks — a status in Jira's Done category with the
-matching resolution for a close (`Done`, `Won't Do`, `Duplicate`, by the
-project's [`jira.mapping`](#issue-source)), a status outside it for a reopen —
-honouring the mapping's `overrides` first. A close as `duplicate` sets the
-Duplicate resolution and creates no issue link. A reason is never degraded: a
-change no single transition achieves fails instead, with
-
-| `reason` | Meaning |
-|---|---|
-| `no_transition` | No available transition achieves it — for example, the workflow has no direct path from *In Review* to a Done status. When Jira offers no transition at all, the account may lack the *Transition issues* permission. Close it in Jira, or add a transition override |
-| `ambiguous_transition` | Several transitions achieve it and vincent will not guess. Name one in the mapping's `overrides` |
-| `transition_needs_fields` | The transition that would achieve it needs a required screen field vincent does not set |
-
-A 403 on a transition or a comment is `no_write_scope`, as on GitHub; a 403 on
-a read stays `forbidden`. If a post-function in the workflow sets a different
-resolution than the one sent — a default company-managed workflow's Done
-transition sets resolution Done whatever its screen chose — Jira answers the
-transition with success, the next import adopts Jira's reason, and nothing is
-written again; the write is re-marked `conflict` with
-`reason: resolution_overridden` (on the first import after the write only), and the import's `issue.updated` carries
-`reason_from` and `reason_to`. Jira's search can trail a write by a few seconds; the import
-confirms a listed state that contradicts a write just made by reading the
-issue directly, so a lagging search never reverts it. A granted handoff's
-comment is posted as an Atlassian Document Format comment and keyed by Jira's
-comment id, so the next comment sync updates it rather than importing a copy.
-
-`last_synced_at` is the later of the last import refresh and the last write
-that landed. A write's outcome is announced as
-[`issue.updated`](#state-events--durable) with `changed: ["sync"]`, and the
-project's counts are `writes_pending`, `writes_failed` and `writes_conflict`
-above. Only a person's change is written back: an agent's — over MCP, or a
-`vincent` command run by a workflow step or a chat agent, which send
-`X-Vincent-Task-Id` / `X-Vincent-Chat-Id` — is refused with
-`forge_write_needs_human`, unless it is a live handoff's task whose grant names
-`issue.close` (close and reopen) or `issue.comment`, on one of its items. Such
-a write is made as `by: handoff`, with `handoff_id` on its event, and is
-written back like a person's; a granted comment is posted to the issue's tracker (GitHub or Jira)
-and keeps the tracker's comment id as its `remote_key`. A person's comment on an imported
-issue is still refused `issue_mirrored`. That marker is best-effort, not a security
-boundary: see the [security model](../security-model.md).
+`state` is `closed` (closed upstream) or `open` (reopened upstream), and
+absent when the state did not move; `status` is the tracker's own words for
+a close — GitHub's `state_reason` (`not_planned`), or Jira's status and
+resolution; `changed` is whether the title, body or labels moved. A raised
+note sets the issue's `attention`, and is announced as
+[`issue.upstream_changed`](#state-events--durable). Three things clear it:
+`POST /v1/issues/{id}/upstream/dismiss`, a re-pull
+(`POST /v1/issues/{id}/refresh`, [below](#issues)), and a local close or
+reopen. The next change upstream raises it again.
 
 ### GitHub pull requests
 
@@ -2876,6 +2839,8 @@ task created from it.
 | `PATCH` | `/v1/issues/{id}` | Edit fields and labels at the version you read |
 | `POST` | `/v1/issues/{id}/close` | Close, with a reason |
 | `POST` | `/v1/issues/{id}/reopen` | Reopen |
+| `POST` | `/v1/issues/{id}/refresh` | Re-pull an imported issue from its tracker. See [Imported issues](#imported-issues) |
+| `POST` | `/v1/issues/{id}/upstream/dismiss` | Clear an imported issue's upstream note |
 | `POST` | `/v1/issues/{id}/ready` | Mark its finished work ready to hand off. See [Ready to hand off](#ready-to-hand-off) |
 | `POST` | `/v1/issues/{id}/unready` | Withdraw it from the `hand_off` lane. See [Ready to hand off](#ready-to-hand-off) |
 | `GET` | `/v1/issues/{id}/comments` | The discussion thread, oldest first |
@@ -2898,8 +2863,7 @@ curl -sS -X POST "http://127.0.0.1:$PORT/v1/issues" \
   "created_at": "…", "updated_at": "…",
   "body": "", "available_actions": ["close"],
   "tasks": { "count": 0, "active_ids": [] },
-  "editable": ["title", "body", "labels", "kind", "priority"],
-  "commentable": true }
+  "editable": ["title", "body", "labels", "kind", "priority"] }
 ```
 
 - **Create** takes `{ project_id, title, body?, labels?, kind?, priority? }` and
@@ -2957,7 +2921,8 @@ curl -sS -X POST "http://127.0.0.1:$PORT/v1/issues" \
   | `done` | The issue is closed — whatever its tasks are doing. Reopening returns it to the lane its tasks give it |
 
   `attention` is `true` while some root task is `awaiting_input`,
-  `awaiting_gate` or `blocked`; it is reported on a closed issue too, whose
+  `awaiting_gate` or `blocked`, or while an imported issue's
+  [upstream note](#imported-issues) is raised; it is reported on a closed issue too, whose
   lane is `done` regardless. For an open issue, `active` is exactly
   `lane == "in_progress"`.
 - <a id="handoff-marker"></a>**Handoff marker.** Every row, and the issue
@@ -2988,23 +2953,22 @@ curl -sS -X POST "http://127.0.0.1:$PORT/v1/issues" \
 - **Get** adds `body`; `available_actions`, what a person may do from this
   state; `tasks.count` and `tasks.active_ids` over the root tasks created from
   the issue (fan-out lanes never count); `editable`, the fields a `PATCH` may
-  touch; `commentable`, whether a local comment is taken — `false` only while
-  the issue's GitHub or Jira remote is live, so it is `true` on an issue whose remote moved or
-  is missing even though its `body` is not editable; and `source` — `{ provider, repo, number, url, remote_state,
-  last_synced_at, status }` for an imported issue, `null` for a local one.
-  `last_synced_at` is when the importer last wrote the issue from the remote.
-  `status` is absent while the remote issue is live, `moved` when it was
-  transferred, and `missing` when it is no longer found. An issue deleted on
-  GitHub is deleted here by the next [sweep](#issue-sync), and is `missing`
-  only while a live task holds it. `remote_state`, `last_synced_at` and
-  `status` are omitted when empty, and list rows carry the same `source`.
+  touch — all five, on an imported issue too; and `source` — `{ provider,
+  repo, number, url, remote_state, remote_status, last_synced_at, status,
+  note }` for an imported issue, `null` for a local one. `remote_state` is
+  what the tracker last showed (`open` or `closed`), which need not be the
+  issue's own `state`, and `remote_status` the tracker's own words for it
+  when it gave any (`not_planned`, `Done · Won't Do`). `last_synced_at` is
+  when the sync last looked at the issue upstream. `status` is absent while
+  the remote is watched and `unbound` once a [rebind](#issue-source) left it
+  outside the project's binding. `note` is the
+  [upstream note](#imported-issues), `null` while none is raised. Empty
+  fields are omitted, and list rows carry the same `source`.
   `source` also carries what the daemon renders, so a client prints it
   rather than building one: `key` (the provider's display key — the number
   for GitHub), `ref` (the full reference, `owner/repo#142`), `short_ref`
   (the compact one, `gh#142`, for a list whose imported rows all share one
   provider and repository) and `provider_name` (`GitHub`).
-  An imported issue also carries `sync` — `{ state, reason?, last_synced_at? }`
-  — its [state write-back](#state-write-back); a local issue has none.
   `?workflow=NAME` adds `prefill: { title, description, fields }`, what
   [creating a task from the issue](#creating-a-task-from-an-issue) with that
   workflow would fill in; an unknown workflow is `400`.
@@ -3018,16 +2982,38 @@ curl -sS -X POST "http://127.0.0.1:$PORT/v1/issues" \
 - **Close** takes `{ reason?, duplicate_of? }`: `completed` (the default),
   `not_planned` or `duplicate`. `duplicate_of` names the issue this one
   duplicates; it is allowed only with `duplicate`, must be another issue in the
-  same project, and is cleared by reopening. **Reopen** takes `{}`.
+  same project, and is cleared by reopening. **Reopen** takes `{}`. Either
+  is local on an imported issue — nothing is written to its tracker — and
+  clears its upstream note.
+- **Refresh** (`POST /v1/issues/{id}/refresh`, body `{}` or none) re-pulls
+  an imported issue: it reads the issue from its tracker now, replaces the
+  title, body and labels with the tracker's (labels taking the provider as
+  their source), appends the comments added there since and updates ones
+  copied before, keeps local comments, never touches the state, clears the
+  note, and answers the issue. It writes nothing upstream and may be called
+  by an agent (MCP `issue_refresh`). Refused **409**, writing nothing, with
+  `details.reason`:
+
+  | `reason` | When | `details` |
+  |---|---|---|
+  | `issue_not_imported` | A local issue, or one a rebind left `unbound` | — |
+  | `source_unavailable` | The provider cannot be asked: its `enabled` is false or its `poll_interval` is `0`, or no client is wired | `why`: `disabled` or `no_client` |
+  | `upstream_unreadable` | The tracker no longer lets vincent read the issue: deleted, hidden, or moved out of reach | `why`: `not_found`, `gone` or `moved` |
+  | `upstream_failed` | The read failed for another reason | `why`: a [GitHub](#github-issues) or [Jira](#jira-probe) reason, such as `rate_limited` or `unreachable` |
+
+- **Dismiss** (`POST /v1/issues/{id}/upstream/dismiss`, body `{}` or none)
+  clears the upstream note and answers the issue; nothing else changes. MCP
+  `issue_upstream_dismiss`.
 - **Comments** — `GET /v1/issues/{id}/comments` lists `{ comments: [{ id,
   issue_id, author, body, remote, remote_key?, created_at, updated_at }] }`,
-  oldest first; `remote` marks a comment mirrored from the issue's tracker
-  (GitHub or Jira), read-only, and `remote_key` is its id there. `POST` takes `{ body }` and answers `201`
+  oldest first; `remote` marks a comment copied from the issue's tracker
+  (GitHub or Jira) at import or by a re-pull, read-only, and `remote_key` is
+  its id there. `POST` takes `{ body }` and answers `201`
   with the comment; the daemon records its author as it does an issue's. An
   empty body, or one over 64 KiB, is `400`. There is no `Idempotency-Key`.
-  A person's comment is never posted to the tracker — only a granted
-  handoff's is (see [Handoffs](#handoffs)). A mirrored comment edited there is
-  updated in place, and one deleted there stays.
+  Any issue takes a comment, and none is ever posted to a tracker. A copied
+  comment edited there is updated in place by the next re-pull, and one
+  deleted there stays.
 - **Delete** answers `204` from any state, unless one of the issue's
   [main or side tasks](#the-issues-main-branch) has not finished: then it is
   `409 issue_has_live_main_task` naming it — a main task first, a side task
@@ -3042,8 +3028,7 @@ curl -sS -X POST "http://127.0.0.1:$PORT/v1/issues" \
 | `409` | When | `details` |
 |---|---|---|
 | `issue_changed` | `PATCH` with a stale `version` | `reason`, and `issue`: the issue as it is now — re-apply your edit to it and send its `version` |
-| `issue_mirrored` | `PATCH` touching an imported issue's `title`, `body` or labels, which mirror the issue's tracker (GitHub or Jira). `kind` and `priority` stay editable. Also a comment on an issue whose remote is live — one whose remote moved, is missing or was deleted takes comments | `reason` |
-| `forge_write_needs_human` | A forge write by an agent without a grant: `close`, `reopen` or a comment on an issue imported from GitHub or Jira, or any `…/github/pull/*` write, from an [MCP](#mcp) tool call or a request carrying `X-Vincent-Task-Id` or `X-Vincent-Chat-Id`. Allowed only for a live handoff's task whose grant names the capability, on its own items and pull requests. A local issue, or one whose remote moved or is missing, is not refused. The message names the issue's provider (`… may write to GitHub`) | `reason` |
+| `issue_not_imported`, `source_unavailable`, `upstream_unreadable`, `upstream_failed` | A refused **Refresh**, above | `reason`, and `why` on the last three |
 | — | `close` on a closed issue, `reopen` on an open one | `state` |
 
 ### Creating a task from an issue
@@ -4532,7 +4517,7 @@ POST /v1/handoffs
 | `project_id`, `workflow` | Both required. There is no default handoff workflow, and the workflow must declare [`role: handoff`](workflow-schema.md#role): any other is a `400 validation_failed` naming the role |
 | `issue_ids` | Exactly these issues. Each must be eligible, or nothing is created |
 | `select` | Or choose them. `lane` may only be `hand_off`, and `order` only `priority`; `delivery` (`change`, `reply` or `none`) and `kind` take one value or a list, any of which matches; every one of `labels` must be carried, in any case; `max` (at least 1) caps the count, otherwise every eligible issue is taken |
-| `grant` | Capabilities for forge writes: `issue.comment`, `issue.close`, `pull.create`, `pull.comment`, `pull.merge`, `pull.close`, `checks.rerun`. Only a human may give one. It lets the handoff's task make those writes on its own items and pull requests (see [state write-back](#state-write-back) and [GitHub pull requests](#github-pull-requests)) |
+| `grant` | Capabilities for GitHub writes: `pull.create`, `pull.comment`, `pull.merge`, `pull.close`, `checks.rerun`. Only a human may give one. It lets the handoff's task make those writes on its own items' pull requests (see [GitHub pull requests](#github-pull-requests)). The retired `issue.comment` and `issue.close` are accepted, dropped from the stored grant and logged as a warning, until a later release refuses them: issue writes never reach a tracker and need no grant |
 | `title` | The task's title. Default: one naming how many issues it claims |
 | `paused`, `description`, `fields`, `priority`, `agent`, `model`, `effort`, `restricted`, `max_task_cost_usd` | The task options, as on [`POST /v1/tasks`](#tasks) |
 
@@ -4624,11 +4609,9 @@ A call is **all or nothing**: one refusal records nothing for any item.
 delivered, returned or released with another outcome (or one that is not
 waiting, once the handoff has settled); a verb repeating an item's own
 outcome succeeds and changes nothing for it, its `comment` and `close`
-included; `forge_write_needs_human` for a step's `close` or
-`comment` on an issue imported from GitHub or Jira, unless the step is the
-handoff's own task and its grant names `issue.close` or `issue.comment` —
-then the write is made as `handoff` and queued for the issue's tracker; `issue_mirrored` for a human's
-comment on one; and a follow-up's own refusals. `404` for an unknown handoff
+included; and a follow-up's own refusals. A verb's `close` and `comment`
+change vincent's issue only, imported or not; nothing is written to a
+tracker, and no grant is needed. `404` for an unknown handoff
 or an issue that is not one of its items.
 
 ## Transcripts and diffs
@@ -4871,6 +4854,7 @@ task.restored
 issue.created           issue.updated           issue.state_changed
 issue.labels_changed    issue.comment_added     issue.comment_updated
 issue.deleted           issue.sync_changed      issue.lane_changed
+issue.upstream_changed
 handoff.created         handoff.item_changed    handoff.settled
 project.*               workflow.registry_changed
 trigger.fired           trigger.poll_changed
@@ -4912,14 +4896,19 @@ they need.
   `{ from, to, reason }` on `issue.state_changed`, `labels` (the whole set)
   with `labels_added` and `labels_removed` on `issue.labels_changed`,
   `comment_id` on `issue.comment_added` and `issue.comment_updated` — the
-  latter a mirrored comment edited on GitHub, always `by: sync`. A sync refresh's `issue.updated` adds
-  `labels_added` and `labels_removed` when `changed` holds `labels`, and
-  `from`, `to` and — on a close — `reason` when the state moved; these deltas
-  are what an [`issues` trigger](../guides/triggers.md#issues-watch-the-projects-issues)
-  reads. It adds `reason_from` and `reason_to` instead when a closed issue's
-  close reason moved (with `sync` in `changed` too when that override flagged
-  a write [`resolution_overridden`](#jira-write-back)); no trigger action
-  fires on those. None carries a
+  latter a copied comment a re-pull updated in place. The sync never changes
+  an imported issue, so `by: sync` appears only on an import's
+  `issue.created` and `issue.comment_added`, on `issue.updated` with
+  `changed: ["remote"]` when a moved issue is followed, and on
+  `issue.upstream_changed`: `{ id, upstream_state, state_changed,
+  content_changed, status?, by }`, sent when the tracker closed, reopened or
+  edited the issue and its [upstream note](#imported-issues) was raised —
+  the issue itself did not change. A dismiss sends `issue.updated` with
+  `changed: ["upstream"]`; a re-pull sends `issue.updated` naming what moved,
+  `issue.labels_changed` when the labels did, and one comment event per
+  comment written. These are what an
+  [`issues` trigger](../guides/triggers.md#issues-watch-the-projects-issues)
+  reads. None carries a
   title, body or comment text, and none reaches a per-task stream.
   `issue.state_changed` adds `duplicate_of` when a duplicate close names one.
   Follow one project's issues with

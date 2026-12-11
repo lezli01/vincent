@@ -325,8 +325,15 @@ wakes it.
 | Labels are removed | one `unlabeled`, with `labels` the ones removed |
 | It moves to another [lane](tui.md#issues) | `lane_changed`, only when `match.action` names it |
 | A handoff item's outcome moves | `handoff_changed`, only when `match.action` names it |
+| An imported issue is closed, reopened or edited on its tracker | `upstream_changed`, only when `match.action` names it |
 
-One refresh from the tracker can produce several events. Edits, comments and deletes fire
+The tracker never changes a vincent issue after it is imported (see
+[Imported issues](issues.md#imported-issues)), so `closed`, `reopened`,
+`labeled` and `unlabeled` are always changes made in vincent. What the
+tracker does arrives as `upstream_changed`: the issue's upstream note was
+raised, and nothing about the issue moved. A re-pull that replaces an
+issue's labels fires `labeled` and `unlabeled` by whoever ran it. Edits,
+comments and deletes fire
 nothing, and there is no `assigned`: a vincent issue has no assignee, so
 `match.action: assigned` is refused at load.
 
@@ -350,12 +357,17 @@ Every event carries:
   to and from — `open`, `in_progress`, `hand_off` or `done` — and **`task_id`**
   when `by` is `task`. Guard a template that reads `task_id` with
   `{{ if eq .Event.by "task" }}`: a close or reopen carries none.
+- **`upstream_state`** (`open` or `closed`, what the tracker shows now),
+  **`state_changed`** and **`content_changed`** (whether the state, or the
+  title, description or labels, moved upstream) on `upstream_changed`, and
+  **`upstream_status`** on a close: the tracker's own words, such as
+  `not_planned` or `Done · Won't Do`. Its `by` is always `sync`.
 - **`outcome`** and **`from_outcome`** on `handoff_changed`: the item's
   outcome moved to and from — `delivered`, `returned`, `waiting` or
   `released`, or empty for an unresolved item, so `from_outcome` is empty on
   an item's first resolution — with **`handoff_id`** and **`task_id`**, the
   handoff's task. Its `by` is the item's actor: `handoff`, `human`, `agent`
-  or `settle`, or `sync` when a GitHub close resolved a waiting item.
+  or `settle`. A close on the tracker no longer resolves a waiting item.
 
 **`lane_changed` is opt-in.** A trigger sees it only when its `match.action`
 names it; one with no `match.action` matches the other five events and never a
@@ -364,7 +376,18 @@ board move is the signal — an issue's work reaching `hand_off`, or going from
 `hand_off` to `done`. Pick `closed` or `reopened` when the close reason or the
 state is: a close fires both, so name one. `match: {by: human}` drops every
 move a task caused; a hand-off trigger matches `by: task`, or leaves `by` out.
-`handoff_changed` is opt-in the same way.
+`handoff_changed` and `upstream_changed` are opt-in the same way. Pick
+`upstream_changed` to act when a tracker closes an issue — say, to start a
+task that checks whether the work is still wanted, or to close the vincent
+issue from a step after a look:
+
+```yaml
+match:
+  action: upstream_changed
+  by: sync
+allowed_actors: [lezli01]
+if: '{{ and .Event.state_changed (eq .Event.upstream_state "closed") }}'
+```
 
 The trigger's cursor is the id of the last event it handled. Arming moves it to
 the newest event and fires nothing for history; disarming drops it. A restart
@@ -384,16 +407,9 @@ per lane.
 **Trust.** A `human`, `agent` or `task` change was made on this machine and is trusted.
 A `sync` change came from the issue's tracker (GitHub or Jira), whose author
 someone outside this machine controls, and follows the
-[table below](#trusted-events-and-allowed_actors): `labeled` and `unlabeled`
-are trusted from GitHub, `opened`, `closed`, `reopened`, `lane_changed` and
-`handoff_changed` are not — sync moves a lane, or resolves a waiting handoff
-item, only by closing or reopening. The table was judged against GitHub's
-roles, where labelling needs triage. A Jira label is an ordinary field that
-anyone who may edit the issue can change, so a Jira issue's `labeled` or
-`unlabeled` by sync is untrusted too: it goes through `allowed_actors`, and a
-trigger that names none never fires on one. Such a trigger still loads, since
-it is right for GitHub issues, and `vincent trigger validate` and
-`vincent trigger apply` warn about it.
+[table below](#trusted-events-and-allowed_actors). Sync now produces only
+`opened` (an import) and `upstream_changed`, and **both are untrusted**:
+anyone who can file an issue, or edit one, on the tracker can cause them.
 An `issues` trigger that
 can match one of the untrusted events from sync is refused at load unless it names
 `allowed_actors` — or its `match.by` leaves out `sync`. At judge time the list is
@@ -796,8 +812,10 @@ of:
   `refused`; the dedupe key is not spent, so the next event can still fire.
 
 `grant` lists the forge-write capabilities the handoff's agent may use —
-`issue.comment`, `issue.close`, `pull.create`, `pull.comment`, `pull.merge`,
-`pull.close`, `checks.rerun`. **Adding a capability is arming**: the TUI asks
+`pull.create`, `pull.comment`, `pull.merge`, `pull.close`, `checks.rerun`.
+The retired `issue.comment` and `issue.close` still load, and are dropped
+from each handoff the trigger starts with a warning in the daemon log: issue
+writes no longer reach a tracker and need no grant. Remove them; a later release will refuse them. **Adding a capability is arming**: the TUI asks
 first, and `vincent trigger apply` refuses an agent-staged file that adds one,
 whether or not the trigger is enabled. Removing one never asks.
 

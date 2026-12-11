@@ -326,7 +326,9 @@ func TestIssuePatchRefusals(t *testing.T) {
 	}
 }
 
-func TestIssueMirroredContentIsRefused(t *testing.T) {
+// TestIssueImportedContentIsEditable: an imported issue's title, body and
+// labels are vincent's own (task 172 decision 3).
+func TestIssueImportedContentIsEditable(t *testing.T) {
 	t.Parallel()
 	h := newIssueHarness(t)
 	imported, _, err := h.st.UpsertRemoteIssue(t.Context(), store.RemoteIssue{
@@ -342,23 +344,17 @@ func TestIssueMirroredContentIsRefused(t *testing.T) {
 	if got.Source == nil || got.Source.Provider != "github" || got.Source.Number != 7 || got.Source.RemoteState != "open" {
 		t.Errorf("source = %+v", got.Source)
 	}
-	if !slices.Equal(got.Editable, []string{"kind", "priority"}) {
-		t.Errorf("editable = %v", got.Editable)
+	if len(got.Editable) != 5 {
+		t.Errorf("editable = %v, want every field", got.Editable)
 	}
-	for name, body := range map[string]any{
-		"title":      map[string]any{"version": got.Version, "title": "mine"},
-		"body":       map[string]any{"version": got.Version, "body": "mine"},
-		"labels":     map[string]any{"version": got.Version, "labels": []string{}},
-		"add_labels": map[string]any{"version": got.Version, "add_labels": []string{"x"}},
-	} {
-		resp, out := h.do(t, http.MethodPatch, path, body)
-		if d := conflict(t, resp, out); detailString(t, d, "reason") != issueReasonMirrored {
-			t.Errorf("%s: %s", name, out)
-		}
+	ok := h.must(t, http.StatusOK, http.MethodPatch, path, map[string]any{
+		"version": got.Version, "title": "mine", "body": "mine", "add_labels": []string{"x"}, "kind": "bug", "priority": 1,
+	})
+	if ok.Title != "mine" || ok.Body != "mine" || !slices.Equal(ok.Labels, []string{"bug", "x"}) || ok.Kind != "bug" || ok.Priority != 1 {
+		t.Errorf("patch = %+v", ok)
 	}
-	ok := h.must(t, http.StatusOK, http.MethodPatch, path, map[string]any{"version": got.Version, "kind": "bug", "priority": 1})
-	if ok.Kind != "bug" || ok.Priority != 1 {
-		t.Errorf("kind/priority patch = %+v", ok)
+	if ok.Source == nil || ok.Source.Note != nil {
+		t.Errorf("a local edit raised an upstream note: %+v", ok.Source)
 	}
 }
 

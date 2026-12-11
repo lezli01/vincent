@@ -5,6 +5,11 @@ its open issues, keeps them in sync both ways through the durable outbox,
 refuses what must be refused, and reports what went wrong — proved over curl
 against a real daemon and `cmd/fakejira`, on Linux, macOS and Windows.
 
+**Amended 2026-12-11 (task 172):** an imported issue is now vincent's own
+and nothing is written to Jira. The gate was rewritten to prove that and has
+twelve scenarios; the outbox, read-only, conflict, no-transition and
+granted-write scenarios are gone with the code they tested.
+
 ## Scripted: `scripts/142-gate.sh`
 
 Each scenario runs its own daemon and its own fake Jira over its own files;
@@ -19,30 +24,27 @@ What the daemon sent is read from the fake's request log.
 
 | # | Scenario | Asserts |
 |---|---|---|
-| 1 | the import | VIN-1 and VIN-2 imported, open, `source.provider: jira`, keyed, synced; the Done VIN-3 not imported; the sync status `jira`, ok, import complete |
+| 1 | the import | VIN-1 and VIN-2 imported, open, `source.provider: jira`, keyed, with no note; the Done VIN-3 not imported; the sync status `jira`, ok, import complete |
 | 2 | idle sync | a forced sync over an unchanged corpus asks Jira and records no `issue.updated`, and no issue's version moves |
-| 3 | closed in Jira | Done transitions POSTed to the fake close VIN-1 `not_planned` (Won't Do) and VIN-2 `completed` (Done), both by `sync`; no transition is written back |
-| 4 | human close | the close reaches Jira as one transition POST with resolution Done; a second sync writes nothing more |
-| 5 | crash-safe outbox | a close made while the fake is `unreachable` is `pending`; after `daemon stop --force` and a restart it is delivered, once |
-| 6 | `jira.enabled: false` | set over `PATCH /v1/config`, the sync status says `disabled`, and a sync and a local close make no request |
-| 7 | read-only | the write fails `no_write_scope`; the issue stays closed here and open in Jira |
-| 8 | conflict | Jira closed the issue (Won't Do) while a local close was pending: the issue says `conflict`, holds `not_planned`, the write is never sent, and the sync status counts one conflict |
-| 9 | no done transition | with In Progress's edge to Done removed (before the fake serves), VIN-2's close fails `no_transition`, local state kept, no transition POSTed |
-| 10 | moved and deleted | after `fakejira move VIN-1 OPS OPS-7` and `fakejira delete VIN-2` and a sync now, VIN-1 is `moved` at `OPS`/7 with the `OPS-7` URL, VIN-2 is `missing` and still exists here |
-| 11 | MCP guard | an agent's `issue_close` on VIN-1 is refused `forge_write_needs_human`; no write is enqueued and no request made |
-| 12 | comment mirror | public comments are mirrored; comments restricted by `visibility` — the corpus's own, and one POSTed during the run — never are |
-| 13 | granted handoff | a `role: handoff` task granted `issue.comment` and `issue.close` comments on and closes VIN-2 through the CLI: one comment POST, with an ADF body, and one transition POST |
-| 14 | missing credential | the daemon restarted without `JIRA_API_TOKEN` reports `no_credential` and sends no request |
-| 15 | GitHub origin | a Jira-bound project whose origin is GitHub resolves to `jira`; `vincent github pr link` still links a pull request through `gh`, and `gh` is never asked for issues |
+| 3 | closed in Jira | Done transitions POSTed to the fake leave VIN-1 and VIN-2 open, each with a note in Jira's words (`Done · Won't Do`, `Done · Done`) and one `issue.upstream_changed` by `sync`; no `issue.state_changed` |
+| 4 | human close | a local close and comment on VIN-1 send no request to Jira, and leave no note |
+| 5 | re-pull | a comment and a close in Jira raise VIN-2's note; `POST /v1/issues/{id}/refresh` appends the comment beside the local one, keeps the issue open, clears the note and writes nothing |
+| 6 | `jira.enabled: false` | set over `PATCH /v1/config`, the sync status says `disabled`, a sync and a local close make no request, and a re-pull is a 409 `source_unavailable` |
+| 7 | moved and deleted | after `fakejira move VIN-1 OPS OPS-7` and `fakejira delete VIN-2` and a sync now, VIN-1 is followed to `OPS`/7 with the `OPS-7` URL, silently; VIN-2 is left as it was; a re-pull of it is a 409 `upstream_unreadable` |
+| 8 | agent close | an agent's `issue_close` on VIN-1 over MCP succeeds, and no request reaches Jira |
+| 9 | the thread | the import copies the public comment only; a later public comment waits for a re-pull, which takes it; restricted comments — the corpus's own, and one POSTed during the run — are never copied |
+| 10 | handoff | a `role: handoff` task comments on and closes VIN-2 through the CLI, here only; its retired `issue.comment`/`issue.close` grant is dropped; no request reaches Jira |
+| 11 | missing credential | the daemon restarted without `JIRA_API_TOKEN` reports `no_credential` and sends no request |
+| 12 | GitHub origin | a Jira-bound project whose origin is GitHub resolves to `jira`; `vincent github pr link` still links a pull request through `gh`, and `gh` is never asked for issues |
 
-Scenario 12 proves only that a comment restricted *before* it is read is
-never mirrored. A comment mirrored while public and restricted afterwards is
+Scenario 9 proves only that a comment restricted *before* it is read is
+never copied. A comment copied while public and restricted afterwards is
 task 142's open question 12, which this gate deliberately does not settle.
 
-Scenario 10 asserts the moved issue's new location through `source.repo`,
+Scenario 7 asserts the moved issue's new location through `source.repo`,
 `source.number` and `source.url`. Its `source.key` and `source.ref` still
-read `VIN-1` after the move at the time of writing; that is recorded on the
-gate's pull request for a follow-up rather than asserted here.
+read `VIN-1` after the move at the time of writing; that is recorded for a
+follow-up rather than asserted here.
 
 A run against a real Jira site is not part of this gate: the real-site facts
 are task 142.3's (#899).

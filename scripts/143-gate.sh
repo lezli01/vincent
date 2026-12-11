@@ -16,22 +16,22 @@
 #      the archive refuse; the task stays `done`, `vincent doctor --json`
 #      lists it under `issue_archive.held` with `dirty` among its reasons
 #      and still exits 0 (decision 16), and the file is still there
-#   4. a sync close: an issue imported from cmd/fakegh is closed on
-#      "GitHub"; after a sync it reads `closed` and its done task is
-#      archived — the `issue.updated` route through store.IssueStateMove —
-#      and the fake was asked for no write
+#   4. closed on GitHub (task 172): an issue imported from cmd/fakegh is
+#      closed on "GitHub"; after a sync it reads `open` with an upstream
+#      note, its done task stays `done`, and the fake was asked for no
+#      write. Closed here afterwards, by a human, the task is archived
 #   5. reopen before settle: an issue closed and reopened while its task
 #      waits at a manual gate does not archive the task once it is done
 #   6. the key off: with `archive_tasks_on_issue_close: false` a closed
 #      issue's done task stays `done`, and doctor's `issue_archive` is
 #      disabled and empty
-#   7. closed in Jira as Won't Do: an issue imported from cmd/fakejira is
-#      transitioned to Done with resolution "Won't Do" over the fake's REST
-#      API; after a sync it reads `closed`/`not_planned`, its done task is
-#      archived with `archived_by: "issue_closed"` and the issue's id, and
-#      the daemon POSTed no transition back to Jira
+#   7. closed in Jira as Won't Do (task 172): an issue imported from
+#      cmd/fakejira is transitioned to Done with resolution "Won't Do" over
+#      the fake's REST API; after a sync it reads `open` with an upstream
+#      note in Jira's words, its done task stays `done`, and the daemon sent
+#      Jira nothing
 #
-# Scenarios 3 and 5 assert that something did *not* happen. They do it with
+# Scenarios 3, 4, 5 and 7 assert that something did *not* happen. They do it with
 # an ordering barrier rather than a sleep: after the asserted event the gate
 # closes a second issue of the same project whose done task must archive,
 # and waits for that. The worker walks the event table in order from one
@@ -40,14 +40,10 @@
 # one — with the key off the worker reads nothing, a barrier included — so
 # it is the gate's one bounded-window negative assertion.
 #
-# Scenarios 4 and 7's "no write-back" is proven the same way, through the
-# outbox rather than the worker: a write-back row is written in the
-# transaction that moves the issue's state (store.enqueueStateWriteTx), so
-# once the issue reads closed the row either exists — pending, failed or in
-# conflict, which the project's sync status counts — or the drain has
-# already settled it, which it does only after the request it would make
-# has reached the fake's log. `no_write_back` reads the counts first and the
-# log second, so a write-back cannot slip between them.
+# Scenarios 4 and 7's barrier is a local issue of the same project, made
+# and settled before the upstream close, and closed by the gate once the
+# note is seen. Their "no write" is the fake's request log: since task 172
+# nothing ever writes to an issue tracker, so the log holds no write at all.
 #
 # Task-numbered rather than `mN` because this is not a §19 milestone, like
 # 130-gate.sh and 134-gate.sh. Each scenario runs its own daemon over its
@@ -330,15 +326,6 @@ doctor_json() {
 
 branch_exists() { git -C "$REPO" rev-parse --verify --quiet "refs/heads/$1" >/dev/null; }
 
-# no_write_back PROJECT: the project's outbox holds no state write-back that
-# is pending, failed or in conflict. Called after the issue reads closed and
-# before the fake's request log is counted (see the header).
-no_write_back() {
-  local st
-  st="$(api GET "/projects/$1/issues/sync" | jq -c '{writes_pending, writes_failed, writes_conflict}')"
-  expect_eq "$st" '{"writes_pending":0,"writes_failed":0,"writes_conflict":0}' "the project's write-back outbox after a close read in from its provider"
-}
-
 run_scenario() { [[ -z "$ONLY" || "$ONLY" == "$1" ]]; }
 
 # --------------------------------------------------------------------------
@@ -436,7 +423,7 @@ fi
 # Scenario 4: closed on GitHub, read in by a sync.
 # --------------------------------------------------------------------------
 if run_scenario 4; then
-  echo "=== scenario 4: closed on GitHub"
+  echo "=== scenario 4: closed on GitHub, noted and not archived"
   scenario_dirs s4
   make_repo "$REPO" "https://github.com/$REPO_SLUG.git"
   jq -n --arg r "$REPO_SLUG" '[{
@@ -463,6 +450,7 @@ if run_scenario 4; then
   [[ -n "$I" ]] || fail "GitHub issue #1 was never imported"
   T="$(create_task "$P" "$I" quick "from GitHub")"
   wait_state "$T" done 60
+  done_task "$P" "barrier"; BI="$DI" BT="$DT"
 
   : > "$GH_ARGV"
   NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -477,16 +465,18 @@ if run_scenario 4; then
   [[ ! -e "$CORPUS.edit" ]] || fail "the corpus could not be rewritten"
   api POST "/projects/$P/issues/sync" >/dev/null
 
-  STATE=""
+  NOTE=""
   for _ in $(seq 1 "$(gate_ticks 30)"); do
-    STATE="$(api GET "/issues/$I" | jq -r .state)"
-    [[ "$STATE" == closed ]] && break
+    NOTE="$(api GET "/issues/$I" | jq -c '[.state, .source.note.state]')"
+    [[ "$NOTE" == '["open","closed"]' ]] && break
     sleep "$GATE_POLL"
   done
-  expect_eq "$STATE" closed "the imported issue after the sync"
+  expect_eq "$NOTE" '["open","closed"]' "the imported issue and its upstream note after the sync"
+  barrier "$BI" "$BT"
+  expect_eq "$(tf "$T" .state)" done "the task after its issue closed on GitHub"
+  close_issue "$I"
   wait_state "$T" archived 60
   expect_eq "$(archive_event "$T" | jq -r .archived_by)" issue_closed "the archive event's archived_by"
-  no_write_back "$P"
   CALLS="$(tr -d '\r' < "$GH_ARGV")"
   WRITES="$(grep -cE -- '-X (PATCH|POST|PUT|DELETE)' <<<"$CALLS" || true)"
   expect_eq "$WRITES" 0 "writes the fake was asked for after the GitHub close ($CALLS)"
@@ -549,7 +539,7 @@ fi
 # Scenario 7: closed in Jira as Won't Do, read in by a sync.
 # --------------------------------------------------------------------------
 if run_scenario 7; then
-  echo "=== scenario 7: closed in Jira as Won't Do"
+  echo "=== scenario 7: closed in Jira as Won't Do, noted and not archived"
   scenario_dirs s7
   make_repo "$REPO"
   jira_up s7
@@ -572,33 +562,28 @@ jira:
   [[ -n "$I" ]] || fail "Jira issue VIN-1 was never imported"
   T="$(create_task "$P" "$I" quick "from Jira")"
   wait_state "$T" done 60
+  done_task "$P" "barrier"; BI="$DI" BT="$DT"
 
-  # Transition 31 is the seed's Done, a status in category `done`; the
-  # resolution is what maps the close reason (jiramap): Won't Do is
-  # not_planned.
+  # Transition 31 is the seed's Done, a status in category `done`: the
+  # note quotes it and its resolution in Jira's own words.
   jira_transition VIN-1 31 "Won't Do"
   api POST "/projects/$P/issues/sync" >/dev/null
 
-  STATE=""
+  NOTE=""
   for _ in $(seq 1 "$(gate_ticks 30)"); do
-    STATE="$(api GET "/issues/$I" | jq -r '"\(.state)/\(.close_reason)"')"
-    [[ "$STATE" == closed/not_planned ]] && break
+    NOTE="$(api GET "/issues/$I" | jq -c '[.state, .source.note.state, .source.note.status]')"
+    [[ "$NOTE" == "[\"open\",\"closed\",\"Done · Won't Do\"]" ]] && break
     sleep "$GATE_POLL"
   done
-  expect_eq "$STATE" closed/not_planned "the imported Jira issue after the sync"
-  wait_state "$T" archived 60
-  PAYLOAD="$(archive_event "$T")"
-  [[ -n "$PAYLOAD" ]] || fail "no task.state_changed -> archived event for task $T"
-  expect_eq "$(jq -r .archived_by <<<"$PAYLOAD")" issue_closed "the archive event's archived_by"
-  expect_eq "$(jq -r .issue_id <<<"$PAYLOAD")" "$I" "the archive event's issue_id"
-  # The daemon addresses a Jira issue by its id (VIN-1 is 10001 in the
-  # seed); the gate's own transition above used the key, so any line here
-  # is a write-back of a close that was read in from Jira.
-  no_write_back "$P"
+  expect_eq "$NOTE" "[\"open\",\"closed\",\"Done · Won't Do\"]" "the imported Jira issue and its upstream note after the sync"
+  barrier "$BI" "$BT"
+  expect_eq "$(tf "$T" .state)" done "the task after its issue closed in Jira"
   REQS=""
   if [[ -f "$JREQUESTS" ]]; then REQS="$(tr -d '\r' < "$JREQUESTS")"; fi
-  WRITES="$(grep -cE -- '^POST rest/api/3/issue/10001/transitions ' <<<"$REQS" || true)"
-  expect_eq "$WRITES" 0 "transitions the daemon POSTed for VIN-1 after the Jira close"
+  # The daemon addresses a Jira issue by its id; the gate's own transition
+  # above used the key, so only a numeric path is the daemon's.
+  WRITES="$(grep -cE -- '^(POST|PUT|DELETE) rest/api/3/issue/[0-9]' <<<"$REQS" || true)"
+  expect_eq "$WRITES" 0 "writes the daemon sent Jira after the Jira close"
   daemon_down
   jira_down
   echo "=== scenario 7 PASS"

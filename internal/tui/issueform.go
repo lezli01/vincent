@@ -191,7 +191,9 @@ func newIdempotencyKey() string {
 func (f *issueForm) creating() bool { return f.original == nil }
 
 // editable reports whether a row may change. Creating, everything may; on an
-// edit the daemon's `editable` list decides.
+// edit the daemon's `editable` list decides. Since task 172 it lists every
+// field, an imported issue's too; the check stays so a field the daemon
+// ever withholds is said rather than silently refused.
 func (f *issueForm) editable(r ifRow) bool {
 	if f.creating() || r.field() == "" {
 		return true
@@ -327,7 +329,7 @@ func (f *issueForm) move(delta int) {
 
 func (f *issueForm) activate() tea.Cmd {
 	if !f.editable(f.cursor) {
-		f.err = f.cursor.label() + " is mirrored from " + issueProvider(f.original) + " — it changes there, not here"
+		f.err = f.cursor.label() + " is not editable on this issue"
 		return nil
 	}
 	switch f.cursor {
@@ -471,7 +473,7 @@ func (f *issueForm) toggleLabel(name string, free bool) {
 // openEditor hands the description to $EDITOR, seeded with what is typed.
 func (f *issueForm) openEditor() tea.Cmd {
 	if !f.editable(ifBody) {
-		f.err = "description is mirrored from " + issueProvider(f.original) + " — it changes there, not here"
+		f.err = "description is not editable on this issue"
 		return nil
 	}
 	name := "new-issue"
@@ -591,12 +593,6 @@ func (f *issueForm) applySaved(msg issueFormSavedMsg) tea.Cmd {
 		f.stale, f.current = true, current
 		f.err = "the issue changed since this form read it — " + opKey(keymap.Refresh) +
 			" takes the current version and keeps your edits where they still apply"
-	case conflict && reason == apiclient.IssueReasonMirrored:
-		// The editable list said otherwise when the form opened: the issue
-		// was imported between the read and the save.
-		f.stale = true
-		f.err = "this issue is now mirrored from " + issueProvider(f.original) + ", so its title, description and labels change there; " +
-			opKey(keymap.Refresh) + " re-reads it"
 	default:
 		f.err = errString(msg.err)
 	}
@@ -771,7 +767,7 @@ func (f *issueForm) rowLines(r ifRow, width int) []string {
 			out := wrapText(t, width, hanging(indent))
 			out[0] = head + strings.TrimLeft(out[0], " ")
 			if !f.editable(r) {
-				out[len(out)-1] += "  " + styleDim.Render("· mirrored from "+issueProvider(f.original))
+				out[len(out)-1] += "  " + styleDim.Render("· not editable")
 			}
 			return out
 		}
@@ -793,7 +789,7 @@ func (f *issueForm) rowLines(r ifRow, width int) []string {
 	case ifRowCount:
 	}
 	if !f.editable(r) {
-		value += "  " + styleDim.Render("· mirrored from "+issueProvider(f.original))
+		value += "  " + styleDim.Render("· not editable")
 	}
 	return []string{head + value}
 }

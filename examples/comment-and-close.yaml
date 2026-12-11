@@ -6,10 +6,11 @@
 # claims those issues and this posts each answer and closes the issue,
 # without starting a single agent session.
 #
-# docs/examples/triggers/comment-and-close.yaml selects `delivery: reply`
-# and grants `issue.comment` and `issue.close`, shipped unarmed. Arming it is
-# the consent to post and close under vincent's name, attributed to the
-# handoff.
+# docs/examples/triggers/comment-and-close.yaml selects `delivery: reply`,
+# shipped unarmed. Arming it is the consent to post and close in vincent,
+# attributed to the handoff. An imported issue is vincent's own (task 172):
+# neither the comment nor the close is written to its tracker, so no grant
+# is needed.
 #
 #   vincent workflow init comment-and-close --from comment-and-close
 #

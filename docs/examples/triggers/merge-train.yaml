@@ -3,8 +3,7 @@
 #
 # Copy to {config_dir}/triggers/merge-train.yaml, set `source.project`, and
 # arm it with `enabled: true`. It ships unarmed: arming it with this
-# `grant:` is the consent to push, open, merge and close without asking
-# again. Install the workflow with
+# `grant:` is the consent to push, open and merge without asking again. Install the workflow with
 # `vincent workflow init merge-train --from merge-train`.
 id: merge-train
 enabled: false
@@ -16,6 +15,6 @@ action:
   type: start_handoff
   workflow: merge-train
   select: {lane: hand_off, delivery: change, max: 10}
-  grant: [pull.create, pull.merge, issue.close]
+  grant: [pull.create, pull.merge]
 on_fire: create
 overrun: skip

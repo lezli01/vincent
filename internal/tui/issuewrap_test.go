@@ -23,7 +23,7 @@ const longIssueTitle = "A very long issue title that describes the problem in fa
 	"than any terminal row can hold, so that it must wrap onto continuation endmarker"
 
 // longFixtureIssue is an imported issue with a 150-character title, seven
-// labels, a long GitHub URL, a sync failure and a comment carrying a link.
+// labels, a long GitHub URL, an upstream note and a comment carrying a link.
 func longFixtureIssue() *issueView {
 	v := issueFixture()
 	synced := time.Date(2026, 10, 20, 9, 30, 0, 0, time.UTC)
@@ -35,9 +35,9 @@ func longFixtureIssue() *issueView {
 	v.issue.Source = ghSource(&apiclient.IssueSource{
 		Provider: "github", Repo: "octo-organisation/a-repository-with-a-long-name", Number: 41,
 		URL:         "https://github.com/octo-organisation/a-repository-with-a-long-name/issues/41",
-		RemoteState: "open",
+		RemoteState: "closed",
+		Note:        &apiclient.IssueUpstreamNote{State: "closed", Status: "not_planned", Changed: true, At: &synced},
 	})
-	v.issue.Sync = &apiclient.IssueSync{State: "failed", Reason: "rate_limited", LastSyncedAt: &synced}
 	v.comments = []apiclient.IssueComment{{
 		ID: 1, Author: "octocat", Body: "Repro is at [the gist](https://example.com/comment-gist).",
 		CreatedAt: synced, UpdatedAt: synced,
@@ -101,29 +101,33 @@ func TestIssueDetailWrapsHeadAndFacts(t *testing.T) {
 	}
 }
 
-// F10: an imported issue shows its sync state, last-synced time and reason.
-func TestIssueDetailShowsSyncState(t *testing.T) {
+// F10, as task 172 decision 6 replaces it: an imported issue shows its
+// upstream note — what moved on the tracker, in the tracker's words, and
+// when — rather than a sync state.
+func TestIssueDetailShowsUpstreamNote(t *testing.T) {
 	v := longFixtureIssue()
 	lines := renderedLines(v, 120, 200)
 	i := -1
 	for n, l := range lines {
-		if strings.HasPrefix(strings.TrimSpace(l), "sync") {
+		if strings.HasPrefix(strings.TrimSpace(l), "upstream") {
 			i = n
 			break
 		}
 	}
 	if i < 0 {
-		t.Fatalf("no sync fact on an imported issue:\n%s", strings.Join(lines, "\n"))
+		t.Fatalf("no upstream fact on an issue with a note:\n%s", strings.Join(lines, "\n"))
 	}
 	near := strings.Join(lines[i:min(i+3, len(lines))], " ")
-	if !strings.Contains(near, "failed") {
-		t.Errorf("the sync fact does not carry the state: %q", near)
+	for _, want := range []string{"closed upstream (not_planned)", "changed upstream", "2026-10-20"} {
+		if !strings.Contains(near, want) {
+			t.Errorf("the upstream fact is missing %q: %q", want, near)
+		}
 	}
-	if !strings.Contains(near, "2026-10-20") {
-		t.Errorf("the sync fact does not carry the last-synced time: %q", near)
-	}
-	if !strings.Contains(strings.ToLower(near), "rate") {
-		t.Errorf("the sync fact does not carry the reason: %q", near)
+	v.issue.Source.Note = nil
+	for _, l := range renderedLines(v, 120, 200) {
+		if strings.HasPrefix(strings.TrimSpace(l), "upstream") {
+			t.Errorf("an issue with no note shows an upstream fact: %q", l)
+		}
 	}
 }
 

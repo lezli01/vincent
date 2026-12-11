@@ -1,5 +1,5 @@
-# pr-per-issue — open one pull request per handed-off issue, and let each
-# issue resolve when its pull request merges.
+# pr-per-issue — open one pull request per handed-off issue, and wait for
+# each to be closed once its pull request merges.
 #
 # A handoff workflow (`role: handoff`): it never runs as an ordinary task.
 # A handoff claims the issues whose work is ready — each one's main task
@@ -20,9 +20,12 @@
 #          `$VINCENT_HANDOFF_FILE` and not a fan-out: a lane is a task of its
 #          own, outside the grant.
 #   wait   each item is marked `wait`, not `deliver`. It keeps its claim after
-#          this task finishes, and the issue closing — GitHub's own `Closes
-#          #N`, imported by sync — is what records it delivered. Nothing here
-#          merges anything: review and merge stay a person's.
+#          this task finishes, and the issue closing in vincent is what
+#          records it delivered. GitHub's own `Closes #N` closes the GitHub
+#          issue at the merge, which only raises the vincent issue's
+#          upstream note (task 172): close it here, or `vincent handoff
+#          deliver`, once you see it. Nothing here merges anything: review
+#          and merge stay a person's.
 #   skip   an item whose pull request already exists is waited on rather than
 #          opened twice, so a retried step converges.
 #
@@ -31,7 +34,7 @@
 #
 # Requires `vincent` and `jq`, and a project with a GitHub origin.
 name: pr-per-issue
-description: Open one pull request per handed-off issue from its delivering task's branch, and wait for each issue to close when its pull request merges.
+description: Open one pull request per handed-off issue from its delivering task's branch, and wait for each issue to be closed once its pull request merges.
 role: handoff
 platforms: [posix]
 

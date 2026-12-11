@@ -140,18 +140,3 @@ func TestJiraIssueSourceRendersItsKey(t *testing.T) {
 	want("task issue (snapshot)", snapshotIssueResponse(snap).Source)
 	want("task issue (live)", liveIssueResponse(cur).Source)
 }
-
-// The forge_write_needs_human prose names the issue's provider (task 142
-// decision 11.3).
-func TestForgeWriteRefusalNamesTheProvider(t *testing.T) {
-	t.Parallel()
-	h := newIssueHarness(t)
-	iss := h.imported(t, "I_1", 1)
-	resp, out := h.do(t, http.MethodPost, fmt.Sprintf("/v1/issues/%d/close", iss.ID), map[string]any{}, headerTaskMarker, "12")
-	if d := conflict(t, resp, out); detailString(t, d, "reason") != issueReasonForgeWrite {
-		t.Fatalf("agent close = %s, want %s", out, issueReasonForgeWrite)
-	}
-	if !strings.Contains(string(out), "may write to GitHub") {
-		t.Errorf("the refusal does not name GitHub: %s", out)
-	}
-}

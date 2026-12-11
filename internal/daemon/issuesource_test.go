@@ -88,15 +88,15 @@ func (s *stallingSource) ListIssues(ctx context.Context, b issuesource.Binding, 
 }
 
 // assertRebound checks what a rebind to none leaves behind: no sync row and
-// every imported remote missing.
+// every imported remote unbound.
 func assertRebound(t *testing.T, f *reconcileFixture) {
 	t.Helper()
 	if _, err := f.store.GetIssueSyncState(t.Context(), f.project.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("sync row after the rebind = %v, want ErrNotFound", err)
 	}
 	for n, is := range f.issues(t) {
-		if is.Remote.Status != store.RemoteStatusMissing {
-			t.Errorf("issue #%d remote = %q after the rebind, want missing", n, is.Remote.Status)
+		if is.Remote.Status != store.RemoteStatusUnbound {
+			t.Errorf("issue #%d remote = %q after the rebind, want unbound", n, is.Remote.Status)
 		}
 	}
 }

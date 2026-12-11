@@ -244,7 +244,11 @@ func TestIssueSyncIdleRepoCostsOne304PerTick(t *testing.T) {
 	}
 }
 
-func TestIssueSyncRefreshes(t *testing.T) {
+// TestIssueSyncObservesWithoutWriting: an issue the project already holds
+// is vincent's own (task 172 decisions 2, 3). Labels changed and a close
+// on GitHub change nothing here; each raises the issue's note and appends
+// one issue.upstream_changed, and an unchanged re-sync announces nothing.
+func TestIssueSyncObservesWithoutWriting(t *testing.T) {
 	f := newFixture(t, "https://github.com/octo/repo.git")
 	c := newCorpus(t, issueRow(1, "open", "bug", "area/api"), issueRow(2, "open"))
 	r := f.reconciler()
@@ -270,16 +274,26 @@ func TestIssueSyncRefreshes(t *testing.T) {
 	c.edit(2, later, func(row map[string]any) {
 		row["state"], row["state_reason"], row["closed_at"] = "closed", "not_planned", later.Format(time.RFC3339)
 	})
+	events = f.lastEventID(t)
 	r.Tick(t.Context())
 	got := f.issues(t)
-	if !slices.Equal(got[1].Labels, []string{"enhancement"}) {
-		t.Errorf("labels = %v, want the GitHub set [enhancement]", got[1].Labels)
+	if !slices.Equal(got[1].Labels, []string{"area/api", "bug"}) || got[1].Kind != kind || got[1].Priority != prio {
+		t.Errorf("an observation wrote the issue: labels %v kind %q priority %d", got[1].Labels, got[1].Kind, got[1].Priority)
 	}
-	if got[1].Kind != kind || got[1].Priority != prio {
-		t.Errorf("a refresh overwrote local fields: kind %q priority %d", got[1].Kind, got[1].Priority)
+	if n := got[1].Remote.Note; !n.Changed || n.State != "" || !slices.Equal(got[1].Remote.Upstream.Labels, []string{"enhancement"}) {
+		t.Errorf("issue 1 note %+v upstream %+v", n, got[1].Remote.Upstream)
 	}
-	if got[2].State != issuestate.Closed || got[2].CloseReason != issuestate.NotPlanned {
-		t.Errorf("issue 2 = %s/%s, want closed/not_planned within one tick", got[2].State, got[2].CloseReason)
+	if got[2].State != issuestate.Open || got[2].Remote.Note.State != issuestate.Closed ||
+		got[2].Remote.Note.Status != "not_planned" || !got[2].Attention {
+		t.Errorf("issue 2 = %s note %+v, want open here and the close noted", got[2].State, got[2].Remote.Note)
+	}
+	evs := f.eventsAfter(t, events)
+	var types []string
+	for _, e := range evs {
+		types = append(types, e.Type)
+	}
+	if !slices.Equal(types, []string{store.EventIssueUpstreamChanged, store.EventIssueUpstreamChanged}) {
+		t.Errorf("events = %v, want one issue.upstream_changed per issue", types)
 	}
 }
 
@@ -341,11 +355,15 @@ func TestIssueSyncSkipsUnknownClosedAndDeletedIssues(t *testing.T) {
 	}
 }
 
-func TestIssueSyncSweepMarksMovedAndDeletesGone(t *testing.T) {
+// TestIssueSyncSweepNeverDeletes: a transferred and a deleted issue are
+// asked after by the sweep and left exactly as they were (task 172 decision
+// 7): nothing is deleted, no status is marked and no note is raised.
+func TestIssueSyncSweepNeverDeletes(t *testing.T) {
 	f := newFixture(t, "https://github.com/octo/repo.git")
 	c := newCorpus(t, issueRow(1, "open"), issueRow(2, "open"), issueRow(3, "open"))
 	r := f.reconciler()
 	r.Tick(t.Context())
+	before := f.issues(t)
 
 	c.edit(1, issueBase.Add(time.Hour), func(row map[string]any) {
 		row["_fake"] = map[string]any{"transferred_to": "octo/other#12"}
@@ -353,89 +371,48 @@ func TestIssueSyncSweepMarksMovedAndDeletesGone(t *testing.T) {
 	c.edit(2, issueBase.Add(time.Hour), func(row map[string]any) {
 		row["_fake"] = map[string]any{"deleted": true}
 	})
-	// Not yet a day: no sweep, nothing marked.
-	r.Tick(t.Context())
-	if got := f.issues(t); len(got) != 3 || got[1].Remote.Status != "" || got[2].Remote.Status != "" {
-		t.Fatalf("swept before a day passed: %d issues, %+v", len(got), got[1].Remote)
-	}
 	events := f.lastEventID(t)
 	r.now = func() time.Time { return time.Now().Add(fullScanEvery + time.Hour) }
 	r.Tick(t.Context())
+	if st := f.syncState(t); !st.OK {
+		t.Fatalf("sync after the sweep: %+v", st)
+	}
 	got := f.issues(t)
-	if len(got) != 2 || got[2] != nil {
-		t.Fatalf("the issue deleted on GitHub is still here: %d issues", len(got))
+	if len(got) != 3 {
+		t.Fatalf("the sweep removed issues: %d left", len(got))
 	}
-	if evs := f.eventsAfter(t, events, store.EventIssueDeleted); len(evs) != 1 {
-		t.Errorf("the sweep announced %d deletes, want 1", len(evs))
+	for n := 1; n <= 3; n++ {
+		is := got[n]
+		if is.State != issuestate.Open || is.Remote.Status != store.RemoteStatusLive || is.Remote.Note.Raised() ||
+			is.Remote.Repo != before[n].Remote.Repo || is.Remote.Number != n {
+			t.Errorf("#%d after the sweep: %+v / %+v", n, is, is.Remote)
+		}
 	}
-	if got[1].Remote.Status != store.RemoteStatusMoved || !strings.Contains(got[1].Remote.RemoteJSON, "octo/other/issues/12") {
-		t.Errorf("transferred issue: status %q json %s", got[1].Remote.Status, got[1].Remote.RemoteJSON)
-	}
-	if got[3].Remote.Status != "" || got[1].State != issuestate.Open {
-		t.Errorf("the sweep touched what it should not: %+v %+v", got[3].Remote, got[1])
-	}
-
-	// The tombstone holds: the issue coming back into the listing does not
-	// bring it back here.
-	c.edit(2, issueBase.Add(2*time.Hour), func(row map[string]any) { delete(row, "_fake") })
-	r.Tick(t.Context())
-	if got := f.issues(t); got[2] != nil {
-		t.Error("a deleted issue was imported again")
-	}
-}
-
-// TestIssueSyncSweepKeepsAGoneIssueALiveTaskHolds: the delete a live main
-// task refuses a human, it refuses the sweep too, which marks the issue
-// missing instead.
-func TestIssueSyncSweepKeepsAGoneIssueALiveTaskHolds(t *testing.T) {
-	f := newFixture(t, "https://github.com/octo/repo.git")
-	c := newCorpus(t, issueRow(1, "open"))
-	r := f.reconciler()
-	r.Tick(t.Context())
-	is := f.issues(t)[1]
-	task := &store.Task{
-		ProjectID: f.project.ID, Title: "works the issue", WorkflowName: "adhoc",
-		BaseBranch: "master", BranchName: "vincent/main-of-1", State: store.TaskQueued,
-		IssueID: &is.ID, IssueWorktree: store.IssueWorktreeMain,
-	}
-	if err := f.store.CreateTask(t.Context(), task, nil); err != nil {
-		t.Fatalf("create task: %v", err)
-	}
-
-	c.edit(1, issueBase.Add(time.Hour), func(row map[string]any) {
-		row["_fake"] = map[string]any{"deleted": true}
-	})
-	r.now = func() time.Time { return time.Now().Add(fullScanEvery + time.Hour) }
-	r.Tick(t.Context())
-	got := f.issues(t)[1]
-	if got == nil || got.Remote.Status != store.RemoteStatusMissing {
-		t.Fatalf("issue a live task holds: %+v, want it kept and missing", got)
-	}
-	if !f.syncState(t).OK {
-		t.Errorf("a refused delete failed the sync: %+v", f.syncState(t))
+	if evs := f.eventsAfter(t, events, store.EventIssueDeleted, store.EventIssueUpdated); len(evs) != 0 {
+		t.Errorf("the sweep announced %+v", evs)
 	}
 }
 
 // TestIssueSyncNowSweeps: a human's "sync now" does not wait out the day.
 func TestIssueSyncNowSweeps(t *testing.T) {
 	f := newFixture(t, "https://github.com/octo/repo.git")
-	c := newCorpus(t, issueRow(1, "open"), issueRow(2, "open"))
+	newCorpus(t, issueRow(1, "open"), issueRow(2, "open"))
 	r := f.reconciler()
 	r.Tick(t.Context())
-
-	c.edit(2, issueBase.Add(time.Hour), func(row map[string]any) {
-		row["_fake"] = map[string]any{"deleted": true}
-	})
+	first := f.syncState(t).LastFullScanAt
+	if first == nil {
+		t.Fatal("the first import did not sweep")
+	}
 	r.Tick(t.Context())
-	if len(f.issues(t)) != 2 {
-		t.Fatal("a tick swept before a day passed")
+	if got := f.syncState(t).LastFullScanAt; got == nil || !got.Equal(*first) {
+		t.Fatalf("a tick swept before a day passed: %v, then %v", first, got)
 	}
 	if err := f.store.RequestIssueSync(t.Context(), f.project.ID, "github"); err != nil {
 		t.Fatalf("request: %v", err)
 	}
 	r.SyncRequested(t.Context())
-	if got := f.issues(t); len(got) != 1 || got[2] != nil {
-		t.Errorf("a requested sync left the deleted issue: %d issues", len(got))
+	if got := f.syncState(t).LastFullScanAt; got == nil || !got.After(*first) {
+		t.Errorf("a requested sync did not sweep: %v, then %v", first, got)
 	}
 }
 

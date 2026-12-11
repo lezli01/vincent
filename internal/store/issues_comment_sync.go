@@ -10,31 +10,25 @@ import (
 	"github.com/lezli01/vincent/internal/issuestate"
 )
 
-// RemoteIssueComment is one provider comment as the sync read it (task
-// 130.16, decision 24): RemoteKey is GitHub's comment id in decimal, the
-// times are the provider's own.
+// RemoteIssueComment is one provider comment as the importer or a re-pull
+// read it: RemoteKey is the provider's comment id, the times its own.
 type RemoteIssueComment struct {
-	RemoteKey            string // GitHub comment id, decimal
+	RemoteKey            string // the provider's comment id
 	Author, Body         string
 	CreatedAt, UpdatedAt time.Time
 }
 
-// UpsertRemoteIssueComment mirrors one provider comment onto issueID, keyed
-// by (issue_id, remote_key), always as the sync actor (task 130.16, decision
-// 24.4). A new key inserts with the provider's times and announces
-// issue.comment_added; a stored row whose author, body or updated_at differs
-// is updated in place — id and created_at kept — and announces
-// issue.comment_updated; an equal row writes nothing and announces nothing,
-// so an unchanged re-list is silent. changed reports whether anything was
-// written. A comment deleted on the provider is never seen here and its row
-// stays (decision 24.1). ErrNotFound for an unknown issue.
+// UpsertRemoteIssueComment writes one provider comment onto issueID, keyed
+// by (issue_id, remote_key), always as the sync actor: how an issue's
+// thread is copied at import, and appended to by a re-pull (task 172
+// decisions 3, 10). A new key inserts with the provider's times and
+// announces issue.comment_added; a stored row whose author, body or
+// updated_at differs is updated in place — id and created_at kept — and
+// announces issue.comment_updated; an equal row writes nothing and
+// announces nothing. changed reports whether anything was written. A
+// comment deleted on the provider is never seen here and its row stays.
+// ErrNotFound for an unknown issue.
 func (s *Store) UpsertRemoteIssueComment(ctx context.Context, issueID int64, c RemoteIssueComment) (changed bool, err error) {
-	if c.RemoteKey == "" {
-		// '' is what a local comment means (IssueComment.RemoteKey), and the
-		// unique index does not cover it: an empty key would append forever.
-		return false, fmt.Errorf("remote comment on issue %d: empty remote key", issueID)
-	}
-	created, updated := formatTime(c.CreatedAt), formatTime(c.UpdatedAt)
 	err = s.writeIssue(ctx, func(tx *sql.Tx) (*Event, error) {
 		var projectID int64
 		err := tx.QueryRowContext(ctx, `SELECT project_id FROM issues WHERE id = ?`, issueID).Scan(&projectID)
@@ -44,45 +38,57 @@ func (s *Store) UpsertRemoteIssueComment(ctx context.Context, issueID int64, c R
 		if err != nil {
 			return nil, fmt.Errorf("read issue %d: %w", issueID, err)
 		}
-		var (
-			id                      int64
-			author, body, storedUpd string
-		)
-		err = tx.QueryRowContext(ctx, `
-			SELECT id, author, body, updated_at FROM issue_comments
-			WHERE issue_id = ? AND remote_key = ?`, issueID, c.RemoteKey).Scan(&id, &author, &body, &storedUpd)
-		switch {
-		case errors.Is(err, sql.ErrNoRows):
-			res, err := tx.ExecContext(ctx, `
-				INSERT INTO issue_comments (issue_id, author, body, remote_key, created_at, updated_at)
-				VALUES (?, ?, ?, ?, ?, ?)`,
-				issueID, c.Author, c.Body, c.RemoteKey, created, updated)
-			if err != nil {
-				return nil, fmt.Errorf("insert remote comment %s on issue %d: %w", c.RemoteKey, issueID, err)
-			}
-			if id, err = res.LastInsertId(); err != nil {
-				return nil, fmt.Errorf("insert remote comment %s on issue %d: %w", c.RemoteKey, issueID, err)
-			}
-			changed = true
-			return issueEvent(EventIssueCommentAdded, projectID, issueID, issuestate.Sync, map[string]any{"comment_id": id})
-		case err != nil:
-			return nil, fmt.Errorf("read remote comment %s on issue %d: %w", c.RemoteKey, issueID, err)
-		}
-		if author == c.Author && body == c.Body && storedUpd == updated {
-			return nil, nil
-		}
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE issue_comments SET author = ?, body = ?, updated_at = ? WHERE id = ?`,
-			c.Author, c.Body, updated, id); err != nil {
-			return nil, fmt.Errorf("update remote comment %s on issue %d: %w", c.RemoteKey, issueID, err)
-		}
-		changed = true
-		return issueEvent(EventIssueCommentUpdated, projectID, issueID, issuestate.Sync, map[string]any{"comment_id": id})
+		ev, err := upsertRemoteCommentTx(ctx, tx, projectID, issueID, c, issuestate.Sync)
+		changed = ev != nil
+		return ev, err
 	})
 	if err != nil {
 		return false, err
 	}
 	return changed, nil
+}
+
+// upsertRemoteCommentTx is UpsertRemoteIssueComment's body in the caller's
+// transaction, attributed to by; the event is nil when nothing was written.
+func upsertRemoteCommentTx(ctx context.Context, tx *sql.Tx, projectID, issueID int64, c RemoteIssueComment, by issuestate.Actor) (*Event, error) {
+	if c.RemoteKey == "" {
+		// '' is what a local comment means (IssueComment.RemoteKey), and the
+		// unique index does not cover it: an empty key would append forever.
+		return nil, fmt.Errorf("remote comment on issue %d: empty remote key", issueID)
+	}
+	created, updated := formatTime(c.CreatedAt), formatTime(c.UpdatedAt)
+	var (
+		id                      int64
+		author, body, storedUpd string
+	)
+	err := tx.QueryRowContext(ctx, `
+		SELECT id, author, body, updated_at FROM issue_comments
+		WHERE issue_id = ? AND remote_key = ?`, issueID, c.RemoteKey).Scan(&id, &author, &body, &storedUpd)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		res, err := tx.ExecContext(ctx, `
+			INSERT INTO issue_comments (issue_id, author, body, remote_key, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?)`,
+			issueID, c.Author, c.Body, c.RemoteKey, created, updated)
+		if err != nil {
+			return nil, fmt.Errorf("insert remote comment %s on issue %d: %w", c.RemoteKey, issueID, err)
+		}
+		if id, err = res.LastInsertId(); err != nil {
+			return nil, fmt.Errorf("insert remote comment %s on issue %d: %w", c.RemoteKey, issueID, err)
+		}
+		return issueEvent(EventIssueCommentAdded, projectID, issueID, by, map[string]any{"comment_id": id})
+	case err != nil:
+		return nil, fmt.Errorf("read remote comment %s on issue %d: %w", c.RemoteKey, issueID, err)
+	}
+	if author == c.Author && body == c.Body && storedUpd == updated {
+		return nil, nil
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE issue_comments SET author = ?, body = ?, updated_at = ? WHERE id = ?`,
+		c.Author, c.Body, updated, id); err != nil {
+		return nil, fmt.Errorf("update remote comment %s on issue %d: %w", c.RemoteKey, issueID, err)
+	}
+	return issueEvent(EventIssueCommentUpdated, projectID, issueID, by, map[string]any{"comment_id": id})
 }
 
 // IssueIDByRemoteNumber returns the issue whose live remote (issue_id NOT

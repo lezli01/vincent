@@ -5,13 +5,15 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
 )
 
-// createTable matches the migrations' own `CREATE TABLE name (` form.
-var createTable = regexp.MustCompile(`(?i)CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?"?(\w+)"?`)
+// tableDDL matches the migrations' own `CREATE TABLE name (` and
+// `DROP TABLE name` forms, in the order they appear.
+var tableDDL = regexp.MustCompile(`(?i)(CREATE|DROP)\s+TABLE\s+(?:IF\s+(?:NOT\s+)?EXISTS\s+)?"?([\w.]+)"?`)
 
 // migratedTables is the table set read out of the embedded migrations, plus
 // the one the migration runner creates for itself.
@@ -33,8 +35,14 @@ func migratedTables(t *testing.T) []string {
 		if err != nil {
 			t.Fatalf("read %s: %v", e.Name(), err)
 		}
-		for _, m := range createTable.FindAllStringSubmatch(string(body), -1) {
-			names = append(names, m[1])
+		// Applied in order: 0075 drops issue_sync_outbox for good (task
+		// 172), and a table dropped and re-created is still one table.
+		for _, m := range tableDDL.FindAllStringSubmatch(string(body), -1) {
+			if strings.EqualFold(m[1], "DROP") {
+				names = slices.DeleteFunc(names, func(n string) bool { return n == m[2] })
+				continue
+			}
+			names = append(names, m[2])
 		}
 	}
 	sort.Strings(names)
