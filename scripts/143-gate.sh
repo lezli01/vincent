@@ -467,11 +467,11 @@ if run_scenario 4; then
 
   NOTE=""
   for _ in $(seq 1 "$(gate_ticks 30)"); do
-    NOTE="$(api GET "/issues/$I" | jq -r '"\(.state)/\(.source.note.state // "")"')"
-    [[ "$NOTE" == open/closed ]] && break
+    NOTE="$(api GET "/issues/$I" | jq -c '[.state, .source.note.state]')"
+    [[ "$NOTE" == '["open","closed"]' ]] && break
     sleep "$GATE_POLL"
   done
-  expect_eq "$NOTE" open/closed "the imported issue and its upstream note after the sync"
+  expect_eq "$NOTE" '["open","closed"]' "the imported issue and its upstream note after the sync"
   barrier "$BI" "$BT"
   expect_eq "$(tf "$T" .state)" done "the task after its issue closed on GitHub"
   close_issue "$I"
@@ -571,11 +571,11 @@ jira:
 
   NOTE=""
   for _ in $(seq 1 "$(gate_ticks 30)"); do
-    NOTE="$(api GET "/issues/$I" | jq -r '"\(.state)/\(.source.note.state // "")/\(.source.note.status // "")"')"
-    [[ "$NOTE" == "open/closed/Done · Won't Do" ]] && break
+    NOTE="$(api GET "/issues/$I" | jq -c '[.state, .source.note.state, .source.note.status]')"
+    [[ "$NOTE" == "[\"open\",\"closed\",\"Done · Won't Do\"]" ]] && break
     sleep "$GATE_POLL"
   done
-  expect_eq "$NOTE" "open/closed/Done · Won't Do" "the imported Jira issue and its upstream note after the sync"
+  expect_eq "$NOTE" "[\"open\",\"closed\",\"Done · Won't Do\"]" "the imported Jira issue and its upstream note after the sync"
   barrier "$BI" "$BT"
   expect_eq "$(tf "$T" .state)" done "the task after its issue closed in Jira"
   REQS=""
