@@ -9,6 +9,17 @@ Release Please creates release entries from Conventional Commit history. Its
 release pull request is the review point for replacing the mechanical commit
 list with the user-facing context a commit subject cannot carry.
 
+## [0.16.0](https://github.com/lezli01/vincent/compare/v0.15.0...v0.16.0) (2026-12-11)
+
+
+### ⚠ BREAKING CHANGES
+
+* **issues:** unsent issue writes are dropped by migration 0075; the Jira binding's `mapping` and `--jira-mapping` are accepted, ignored and warned about for one release; the `issue.close` and `issue.comment` grants are retired and grant nothing. A close on the tracker no longer closes or auto-archives anything here.
+
+### Features
+
+* **issues:** let imported issues live their own lifecycle ([350e70f](https://github.com/lezli01/vincent/commit/350e70ffc8e33a721826b4acec4af2d1dca212ab))
+
 ## [0.15.0](https://github.com/lezli01/vincent/compare/v0.14.0...v0.15.0) (2026-12-02)
 
 ### Added
