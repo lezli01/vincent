@@ -10,14 +10,11 @@ import (
 	"github.com/lezli01/vincent/internal/apiclient"
 )
 
-// localIssueFixture is the detail on an issue that takes a comment: no
-// remote, so its body is editable and its thread its own (task 130
-// decision 24).
+// localIssueFixture is the detail on a local issue: no remote.
 func localIssueFixture() *issueView {
 	v := issueFixture()
 	v.issue.Source = nil
 	v.issue.Editable = []string{"title", "body", "labels", "kind", "priority"}
-	v.issue.Commentable = true
 	return v
 }
 
@@ -37,23 +34,17 @@ func init() {
 	}
 }
 
-func TestIssueCommentKeyWithheldOnAMirroredIssue(t *testing.T) {
-	v := issueFixture() // imported, live remote: not commentable
+// TestIssueCommentKeyOnAnImportedIssue: W is offered on an imported issue
+// as on a local one (task 172 decision 1), and withheld only until the
+// issue is read.
+func TestIssueCommentKeyOnAnImportedIssue(t *testing.T) {
+	v := issueFixture() // imported
+	if !hasCommentRow(v.liveBindings(bindingsFor(ctxIssue))) {
+		t.Fatal("W is withheld on an imported issue")
+	}
+	v.loaded = false
 	if hasCommentRow(v.liveBindings(bindingsFor(ctxIssue))) {
-		t.Fatal("W is offered on a mirrored issue")
-	}
-	v.w.exec = fakeExec(t, func(string) error {
-		t.Error("W opened $EDITOR on a mirrored issue")
-		return nil
-	}, nil)
-	if _, cmd := v.update(registryKey(t, "W")); cmd != nil {
-		t.Fatal("W did something on a mirrored issue")
-	}
-	if !v.status().bad || !strings.Contains(v.status().text, "mirrored") {
-		t.Errorf("note = %q, want the refusal", v.status().text)
-	}
-	if !hasCommentRow(localIssueFixture().liveBindings(bindingsFor(ctxIssue))) {
-		t.Error("W is withheld on a local issue")
+		t.Error("W is offered before the issue is read")
 	}
 }
 

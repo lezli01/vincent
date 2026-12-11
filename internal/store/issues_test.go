@@ -469,28 +469,30 @@ func TestUpsertRemoteIssue(t *testing.T) {
 	if err != nil || created || same.ID != iss.ID || same.Version != iss.Version {
 		t.Errorf("unchanged refresh = %+v, %v, %v", same, created, err)
 	}
-	// A closed remote moves state and labels in one issue.updated.
-	in.State, in.CloseReason, in.Labels = issuestate.Closed, issuestate.NotPlanned, []string{"bug", "wontfix"}
+	// A close upstream changes nothing here (task 172 decision 2): the
+	// local issue keeps its state, labels and version, and the move is
+	// noted — one issue.upstream_changed, carrying states and flags only.
+	in.State, in.Status, in.Labels = issuestate.Closed, "not_planned", []string{"bug", "wontfix"}
 	moved, _, err := s.UpsertRemoteIssue(ctx, in, issuestate.Sync)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if moved.State != issuestate.Closed || moved.CloseReason != issuestate.NotPlanned || moved.ClosedAt == nil || moved.Version != 2 {
-		t.Errorf("moved = %+v", moved)
+	if moved.State != issuestate.Open || moved.Version != iss.Version || !reflect.DeepEqual(moved.Labels, []string{"bug"}) {
+		t.Errorf("observed = %+v", moved)
 	}
-	evs := issueEvents(t, s, EventIssueUpdated)
+	if n := moved.Remote.Note; n.State != issuestate.Closed || n.Status != "not_planned" || !n.Changed || n.At == nil || !moved.Attention {
+		t.Errorf("note = %+v attention %v", n, moved.Attention)
+	}
+	if n := len(issueEvents(t, s, EventIssueUpdated)); n != 0 {
+		t.Errorf("issue.updated = %d, want 0", n)
+	}
+	evs := issueEvents(t, s, EventIssueUpstreamChanged)
 	if len(evs) != 1 {
-		t.Fatalf("issue.updated = %d, want 1", len(evs))
+		t.Fatalf("issue.upstream_changed = %d, want 1", len(evs))
 	}
-	if m := payloadOf(t, evs[0]); !reflect.DeepEqual(m["changed"], []any{"close_reason", "labels", "state"}) || m["by"] != "sync" {
+	if m := payloadOf(t, evs[0]); m["upstream_state"] != "closed" || m["state_changed"] != true ||
+		m["content_changed"] != true || m["status"] != "not_planned" || m["by"] != "sync" || m["title"] != nil {
 		t.Errorf("payload = %v", m)
-	}
-	// The delta rides the event for the `type: issues` trigger source (task
-	// 130.15 decision 2): names and states, never the title or body (§13.3).
-	if m := payloadOf(t, evs[0]); !reflect.DeepEqual(m["labels_added"], []any{"wontfix"}) ||
-		!reflect.DeepEqual(m["labels_removed"], []any{}) || m["from"] != "open" || m["to"] != "closed" ||
-		m["reason"] != "not_planned" || m["title"] != nil || m["body"] != nil {
-		t.Errorf("payload delta = %v", m)
 	}
 	if n := len(issueEvents(t, s, EventIssueCreated)); n != 1 {
 		t.Errorf("issue.created = %d, want 1", n)

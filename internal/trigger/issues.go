@@ -45,6 +45,13 @@ import (
 // item's actor; only `sync` — a close on the issue's tracker (GitHub or
 // Jira) resolving a waiting item — is an outsider's, and the load-time
 // trust check holds it to allowed_actors as it holds closed.
+//
+// A third is the tracker's (task 172 decision 9): `upstream_changed`, mapped
+// from issue.upstream_changed, which the poll writes when an imported issue
+// is closed, reopened or edited on its tracker. Nothing about the local
+// issue changes; the event carries `upstream_state` (open or closed),
+// `state_changed`, `content_changed` and, for a close, the tracker's
+// `upstream_status`. It is opt-in, and always `by: sync`.
 
 // issueEventTypes are the issue.* events the source reads. Edits, comments,
 // deletes and issue.sync_changed fire nothing, so they are not read.
@@ -52,6 +59,7 @@ var issueEventTypes = []string{
 	store.EventIssueCreated, store.EventIssueStateChanged,
 	store.EventIssueLabelsChanged, store.EventIssueUpdated,
 	store.EventIssueLaneChanged, store.EventHandoffItemChanged,
+	store.EventIssueUpstreamChanged,
 }
 
 // issuesPage bounds one read of the events table.
@@ -72,16 +80,23 @@ type issuePayload struct {
 	// the issue as issue_id rather than id.
 	IssueID   int64 `json:"issue_id"`
 	HandoffID int64 `json:"handoff_id"`
+	// UpstreamState, UpstreamStatus, StateChanged and ContentChanged are
+	// issue.upstream_changed's (task 172 decision 9).
+	UpstreamState  string `json:"upstream_state"`
+	UpstreamStatus string `json:"status"`
+	StateChanged   bool   `json:"state_changed"`
+	ContentChanged bool   `json:"content_changed"`
 }
 
 // issueChange is one trigger event a store event yields, before the issue
 // is read to fill it in.
 type issueChange struct {
-	action  string
-	labels  []string
-	state   bool
-	lane    bool
-	handoff bool
+	action   string
+	labels   []string
+	state    bool
+	lane     bool
+	handoff  bool
+	upstream bool
 }
 
 // mapIssueEvent is the pure half of the source: the trigger events one
@@ -111,6 +126,11 @@ func mapIssueEvent(typ string, p *issuePayload) []issueChange {
 			return nil
 		}
 		return []issueChange{{action: ActionHandoffChanged, handoff: true}}
+	case store.EventIssueUpstreamChanged:
+		if !p.StateChanged && !p.ContentChanged {
+			return nil
+		}
+		return []issueChange{{action: ActionUpstreamChanged, upstream: true}}
 	case store.EventIssueLabelsChanged:
 	default:
 		return nil
@@ -192,6 +212,12 @@ func issueEvents(ctx context.Context, st Store, e *store.Event) ([]Event, error)
 			ev["handoff_id"], ev["outcome"], ev["from_outcome"] = p.HandoffID, p.To, p.From
 			if e.TaskID != nil {
 				ev["task_id"] = *e.TaskID
+			}
+		}
+		if c.upstream {
+			ev["upstream_state"], ev["state_changed"], ev["content_changed"] = p.UpstreamState, p.StateChanged, p.ContentChanged
+			if p.UpstreamStatus != "" {
+				ev["upstream_status"] = p.UpstreamStatus
 			}
 		}
 		out = append(out, ev)

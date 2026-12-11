@@ -543,8 +543,10 @@ func TestIssueComment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, errOut, code = runCLI(t, "issue", "comment", strconv.FormatInt(imported.ID, 10), "--body", "mine")
-	if code != 1 || !strings.Contains(errOut, "mirror") {
-		t.Errorf("comment on a mirrored issue: exit %d (%s)", code, errOut)
+	// An imported issue is vincent's own (task 172): its comment is a local
+	// one, never posted to the tracker.
+	out, errOut, code = runCLI(t, "issue", "comment", strconv.FormatInt(imported.ID, 10), "--body", "mine")
+	if code != 0 || !strings.Contains(out, "mine") {
+		t.Errorf("comment on an imported issue: exit %d, %q (%s)", code, out, errOut)
 	}
 }

@@ -255,10 +255,11 @@ func TestHandoffReturnFollowUpAndSide(t *testing.T) {
 	}
 }
 
-// TestHandoffWaitResolvedBySyncClose: an imported issue closed by the
-// importer resolves its waiting item delivered, by sync, and settles the
-// handoff when it was the last thing waiting.
-func TestHandoffWaitResolvedBySyncClose(t *testing.T) {
+// TestHandoffWaitIgnoresUpstreamClose: a close upstream no longer closes an
+// imported issue (task 172 decision 2), so it leaves a waiting item
+// waiting; the local close resolves it delivered and settles the handoff
+// when it was the last thing waiting.
+func TestHandoffWaitIgnoresUpstreamClose(t *testing.T) {
 	s := openTest(t)
 	ctx := t.Context()
 	p := testProject(t, s, "p1")
@@ -280,11 +281,18 @@ func TestHandoffWaitResolvedBySyncClose(t *testing.T) {
 	w := watchEvents(s)
 	in.State = issuestate.Closed
 	mustUpsertRemote(t, s, in)
-	if it := itemOf(t, s, h.ID, iss.ID); it.Outcome != HandoffDelivered || it.OutcomeBy != HandoffBySync {
-		t.Errorf("item after the sync close = %s by %s, want delivered by sync", it.Outcome, it.OutcomeBy)
+	if it := itemOf(t, s, h.ID, iss.ID); it.Outcome != HandoffWaiting {
+		t.Errorf("item after the upstream close = %s, want still waiting", it.Outcome)
+	}
+	if evs := handoffEventsIn(w.take()); len(evs) != 0 {
+		t.Errorf("the upstream close published %v", eventTypes(evs))
+	}
+	mustTransition(t, s, iss.ID, issuestate.Close, issuestate.Completed, issuestate.Human)
+	if it := itemOf(t, s, h.ID, iss.ID); it.Outcome != HandoffDelivered || it.OutcomeBy != HandoffByHumanActor {
+		t.Errorf("item after the local close = %s by %s, want delivered by human", it.Outcome, it.OutcomeBy)
 	}
 	evs := handoffEventsIn(w.take())
 	if len(evs) != 2 || evs[0].Type != EventHandoffItemChanged || evs[1].Type != EventHandoffSettled {
-		t.Errorf("the sync close published %v", eventTypes(evs))
+		t.Errorf("the local close published %v", eventTypes(evs))
 	}
 }

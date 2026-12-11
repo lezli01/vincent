@@ -3,7 +3,6 @@ package issues
 import (
 	"context"
 	"errors"
-	"fmt"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -331,10 +330,10 @@ func TestUnknownActorTouchesNothing(t *testing.T) {
 	}
 }
 
-// TestMirroredContentIsSyncs: an imported issue's title, body and labels
-// belong to sync (task 130.3 decision 2); a human or an agent may still set
-// kind and priority, and a local issue is editable throughout.
-func TestMirroredContentIsSyncs(t *testing.T) {
+// TestImportedContentIsLocal: an imported issue is vincent's own (task 172
+// decision 3): a human or an agent edits its title, body and labels as a
+// local issue's, and Imported tells the two apart.
+func TestImportedContentIsLocal(t *testing.T) {
 	svc, st, pid := newService(t)
 	ctx := t.Context()
 	imported, _, err := st.UpsertRemoteIssue(ctx, store.RemoteIssue{
@@ -343,29 +342,26 @@ func TestMirroredContentIsSyncs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !Mirrored(imported) || !reflect.DeepEqual(Editable(imported), []string{"kind", "priority"}) {
-		t.Errorf("imported: mirrored %v editable %v", Mirrored(imported), Editable(imported))
+	if !Imported(imported) || len(Editable(imported)) != 5 {
+		t.Errorf("imported: imported %v editable %v", Imported(imported), Editable(imported))
 	}
-	title := "mine"
+	cur := imported
 	for _, by := range []issuestate.Actor{issuestate.Human, issuestate.Agent} {
-		if _, err := svc.Update(ctx, by, imported.ID, imported.Version, store.IssuePatch{Title: &title}); !errors.Is(err, ErrMirrored) {
-			t.Errorf("%s title edit = %v, want ErrMirrored", by, err)
+		title := "mine " + string(by)
+		got, err := svc.Update(ctx, by, cur.ID, cur.Version, store.IssuePatch{Title: &title})
+		if err != nil || got.Title != title {
+			t.Fatalf("%s title edit = %+v, %v", by, got, err)
 		}
-		if _, err := svc.SetLabels(ctx, by, imported.ID, []string{"x"}); !errors.Is(err, ErrMirrored) {
-			t.Errorf("%s label edit = %v, want ErrMirrored", by, err)
+		if _, err := svc.SetLabels(ctx, by, cur.ID, []string{"x"}); err != nil {
+			t.Errorf("%s label edit = %v", by, err)
+		}
+		if cur, err = svc.Get(ctx, cur.ID); err != nil {
+			t.Fatal(err)
 		}
 	}
-	kind := "bug"
-	if _, err := svc.Update(ctx, issuestate.Human, imported.ID, imported.Version, store.IssuePatch{Kind: &kind}); err != nil {
-		t.Errorf("kind edit = %v", err)
-	}
-	if _, err := svc.SetLabels(ctx, issuestate.Sync, imported.ID, []string{"synced"}); err != nil {
-		t.Errorf("sync label write = %v", err)
-	}
-
 	local := mustCreate(t, svc, CreateInput{ProjectID: pid, Title: "local"})
-	if Mirrored(local) || len(Editable(local)) != 5 {
-		t.Errorf("local: mirrored %v editable %v", Mirrored(local), Editable(local))
+	if Imported(local) || len(Editable(local)) != 5 {
+		t.Errorf("local: imported %v editable %v", Imported(local), Editable(local))
 	}
 	labels := []string{"a"}
 	_, err = svc.Update(ctx, issuestate.Human, local.ID, local.Version, store.IssuePatch{Labels: &labels, AddLabels: []string{"b"}})
@@ -396,113 +392,11 @@ func TestCloseDuplicateOf(t *testing.T) {
 	}
 }
 
-// TestAgentStateChangeOfAWriteBackIssueIsRefused is task 130 decision 10:
-// only a human's close or reopen of an issue that writes back to GitHub is
-// allowed. A local issue, and one whose remote moved, write nothing back.
-func TestAgentStateChangeOfAWriteBackIssueIsRefused(t *testing.T) {
-	svc, st, pid := newService(t)
-	ctx := t.Context()
-	upsert := func(key string, n int) *store.Issue {
-		t.Helper()
-		iss, _, err := st.UpsertRemoteIssue(ctx, store.RemoteIssue{
-			ProjectID: pid, Provider: "github", RemoteKey: key, Repo: "o/r", Number: n,
-			Title: key, State: issuestate.Open,
-		}, issuestate.Sync)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return iss
-	}
-	imported := upsert("I_1", 1)
-	if !WritesBack(imported) {
-		t.Fatal("a live GitHub import does not write back")
-	}
-	if _, err := svc.Close(ctx, issuestate.Agent, imported.ID, "", nil); !errors.Is(err, ErrForgeWriteNeedsHuman) {
-		t.Errorf("agent close = %v, want ErrForgeWriteNeedsHuman", err)
-	}
-	if got, _ := svc.Get(ctx, imported.ID); got.State != issuestate.Open {
-		t.Errorf("a refused close changed the state to %s", got.State)
-	}
-	if _, err := svc.Close(ctx, issuestate.Human, imported.ID, "", nil); err != nil {
-		t.Fatalf("human close: %v", err)
-	}
-	if _, err := svc.Reopen(ctx, issuestate.Agent, imported.ID); !errors.Is(err, ErrForgeWriteNeedsHuman) {
-		t.Errorf("agent reopen = %v, want ErrForgeWriteNeedsHuman", err)
-	}
-	if _, err := svc.Transition(ctx, issuestate.Sync, imported.ID, issuestate.RemoteReopened, ""); err != nil {
-		t.Errorf("sync reopen: %v", err)
-	}
-
-	moved := upsert("I_2", 2)
-	if err := st.SetIssueRemoteStatus(ctx, pid, "github", "I_2", store.RemoteStatusMoved, ""); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.Close(ctx, issuestate.Agent, moved.ID, "", nil); err != nil {
-		t.Errorf("agent close of a moved issue: %v", err)
-	}
-	local := mustCreate(t, svc, CreateInput{ProjectID: pid, Title: "local"})
-	if _, err := svc.Close(ctx, issuestate.Agent, local.ID, "", nil); err != nil {
-		t.Errorf("agent close of a local issue: %v", err)
-	}
-}
-
-// TestCommentOnAMirroredThreadIsRefused is task 130 decision 24 (130.16): a
-// human's or an agent's comment on an issue with a live remote is refused as
-// a title edit is, before anything is written; sync's is not, and a moved or
-// missing remote gives the thread back.
-func TestCommentOnAMirroredThreadIsRefused(t *testing.T) {
-	svc, st, pid := newService(t)
-	ctx := t.Context()
-	upsert := func(key string, n int) *store.Issue {
-		t.Helper()
-		iss, _, err := st.UpsertRemoteIssue(ctx, store.RemoteIssue{
-			ProjectID: pid, Provider: "github", RemoteKey: key, Repo: "o/r", Number: n,
-			Title: key, State: issuestate.Open,
-		}, issuestate.Sync)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return iss
-	}
-	live := upsert("I_1", 1)
-	if !ThreadMirrored(live) {
-		t.Fatal("a live import's thread is not mirrored")
-	}
-	before := eventCount(t, st)
-	for _, by := range []issuestate.Actor{issuestate.Human, issuestate.Agent} {
-		// An empty body still answers ErrMirrored: the refusal comes first.
-		for _, body := range []string{"hi", " "} {
-			if _, err := svc.Comment(ctx, by, live.ID, "ann", body); !errors.Is(err, ErrMirrored) {
-				t.Errorf("%s comment %q = %v, want ErrMirrored", by, body, err)
-			}
-		}
-	}
-	if after := eventCount(t, st); after != before {
-		t.Errorf("events %d -> %d: a refused comment reached the store", before, after)
-	}
-	if _, err := svc.Comment(ctx, issuestate.Sync, live.ID, "octocat", "mirrored"); err != nil {
-		t.Errorf("sync comment: %v", err)
-	}
-
-	for i, status := range []string{store.RemoteStatusMoved, store.RemoteStatusMissing} {
-		key := fmt.Sprintf("I_%d", i+2)
-		iss := upsert(key, i+2)
-		if err := st.SetIssueRemoteStatus(ctx, pid, "github", key, status, ""); err != nil {
-			t.Fatal(err)
-		}
-		got, err := svc.Get(ctx, iss.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if ThreadMirrored(got) || !Mirrored(got) {
-			t.Errorf("%s: thread mirrored %v, content mirrored %v", status, ThreadMirrored(got), Mirrored(got))
-		}
-		if _, err := svc.Comment(ctx, issuestate.Agent, iss.ID, "agent", "still here"); err != nil {
-			t.Errorf("comment on a %s remote: %v", status, err)
-		}
-	}
-
-	if _, err := svc.Comment(ctx, issuestate.Human, 9999, "ann", "hi"); !errors.Is(err, store.ErrNotFound) {
+// TestCommentOnUnknownIssue: a comment on an issue that does not exist is
+// ErrNotFound. Every existing issue takes one, imported or not (task 172).
+func TestCommentOnUnknownIssue(t *testing.T) {
+	svc, _, _ := newService(t)
+	if _, err := svc.Comment(t.Context(), issuestate.Human, 9999, "ann", "hi"); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("comment on an unknown issue = %v, want ErrNotFound", err)
 	}
 }

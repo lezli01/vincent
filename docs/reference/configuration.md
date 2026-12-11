@@ -733,10 +733,13 @@ something later happens on the issue. See
 and [What auto-archive waits for](../guides/issues.md#what-auto-archive-waits-for).
 
 When an [issue](../guides/issues.md) closes — by any route: the TUI, the CLI,
-the API, a delivery, or a sync from its tracker — the daemon archives the
+the API or a delivery — the daemon archives the
 issue's finished tasks for you, once nothing on the issue is still working.
 Only the tasks that existed when the issue closed are archived; a task started
-after the close is left alone.
+after the close is left alone. A close on an imported issue's tracker does
+not close the vincent issue — it raises its
+[upstream note](../guides/issues.md#imported-issues) — so it archives
+nothing.
 
 It waits while any task of the issue is still running, queued, paused or
 waiting on you, or while a chat on the issue is open, and archives when the
@@ -1334,11 +1337,11 @@ minutes late costs nothing, and
 failing import is never quiet: each project's last outcome is on
 [`GET /v1/projects/{id}/issues/sync`](api.md#issue-sync) and in
 `vincent doctor`. A link a human made by hand is never overwritten by the
-reconciler, and a link a human removed is never re-applied. A person's close or
-reopen of an imported issue is
-[written back to GitHub](api.md#state-write-back) under the same two
-switches: set either off and the write waits, `pending` with reason
-`disabled`, until it is turned back on.
+reconciler, and a link a human removed is never re-applied. Nothing about
+an imported issue is written back to GitHub
+([Imported issues](api.md#imported-issues)); the same two switches gate a
+[re-pull](cli.md#vincent-issue-refresh), which is refused
+`source_unavailable` while either is off.
 
 It applies only to a project whose `origin` remote parses as a github.com
 repository. On every other project it does nothing at all, and no `gh` process
@@ -1403,12 +1406,12 @@ set the variables under [`environment.set`](#environment).
 
 On each pass a Jira-bound project's [sync status](api.md#issue-sync) reports
 `no_credential` while either variable is unset. With both set, the project's
-open Jira issues are imported and kept in sync; a failed pass reports Jira's
-reason (`unauthorized`, `forbidden`, `not_found`, `rate_limited`,
-`unreachable`, `binding_changed`). The same two switches gate the
-[write-back](api.md#jira-write-back): a human's close or reopen of a Jira issue,
-or a granted handoff's comment on one, is sent as a transition or a comment
-while both are on, and waits `pending` with `disabled` while either is off.
+open Jira issues are imported and then watched for changes, which raise an
+[upstream note](../guides/issues.md#imported-issues); a failed pass reports
+Jira's reason (`unauthorized`, `forbidden`, `not_found`, `rate_limited`,
+`unreachable`, `binding_changed`). Nothing is ever written to Jira. The same
+two switches gate a [re-pull](cli.md#vincent-issue-refresh) of a Jira issue,
+refused `source_unavailable` while either is off.
 [`GET /v1/projects/{id}/jira`](api.md#jira-probe) (`vincent jira status`)
 checks the binding on demand.
 

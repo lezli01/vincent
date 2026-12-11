@@ -73,9 +73,6 @@ type IssueSyncer struct {
 	// once its credentials are present. Supplying it is all #908 needs to
 	// do for the pass to run through the shared importer.
 	jiraSrc issuesource.Source
-	// outbox is kicked after every Jira tick (task 130.10); nil is a syncer
-	// with no write-back drain to wake.
-	outbox *IssueOutbox
 	// now is the clock, seamed for tests.
 	now func() time.Time
 	// environ is the daemon's environment before config's policy is
@@ -84,10 +81,6 @@ type IssueSyncer struct {
 	// jiraTick and syncNow are what Run calls, seamed so the loop's timing
 	// is testable inside a synctest bubble without a store.
 	jiraTick, syncNow func(context.Context)
-	// afterConfirm, when set, runs between a listing's confirming reads and
-	// its refresh — the window the drain may settle a write in (review F1
-	// on #945); seamed for tests.
-	afterConfirm func()
 	// wake is a "sync now": one slot, so requests arriving while one is
 	// pending coalesce into it.
 	wake chan struct{}
@@ -207,9 +200,6 @@ func (s *IssueSyncer) SyncRequested(ctx context.Context) {
 // exported so a test can drive one pass without a timer; the gates config
 // owns (jira.enabled, poll_interval) are Run's.
 func (s *IssueSyncer) JiraTick(ctx context.Context) {
-	if s.outbox != nil {
-		defer s.outbox.Kick()
-	}
 	projects, err := s.store.ListProjects(ctx)
 	if err != nil {
 		s.logger.Warn("issue sync: projects not listed", "error", err)
@@ -456,13 +446,6 @@ func (s *IssueSyncer) runImport(
 	}
 	p := &issuePass{r: s, src: src, project: project, b: b, st: next}
 	err := p.importIssues(ctx, now, st.RequestedAt != nil)
-	if err == nil {
-		// Only after the issue pass: a comment is filed under an imported
-		// issue, so the issues it may belong to come first. Its failure is
-		// recorded like the issue pass's, and the issue pass's progress,
-		// already in next, is kept.
-		err = p.syncComments(ctx)
-	}
 	if err == nil {
 		next.OK, next.Reason, next.LastOKAt, next.RateLimitedUntil = true, "", &now, nil
 		return nil

@@ -21,114 +21,36 @@ const (
 // kindPattern is issues' kindPattern, repeated for the same reason.
 var kindPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
 
-// Default resolution-name sets. Jira's stock resolutions are Done, Won't do
-// and Duplicate, plus Cannot Reproduce in Jira Software; the rest are common
-// additions.
-var (
-	DefaultDuplicateResolutions  = []string{"Duplicate"}
-	DefaultNotPlannedResolutions = []string{"Won't do", "Won't Fix", "Cannot Reproduce", "Incomplete", "Declined"}
-)
-
-// cancelledNames are status or transition names that read as not planned
-// beside the not-planned set.
-var cancelledNames = []string{"Cancelled", "Canceled"}
-
-// Config is a binding's mapping configuration, a plain value; persisting it
-// is the caller's concern. The zero value is the defaults.
-type Config struct {
-	// Overrides name, per action and reason, the transition to use — by
-	// transition name or by target status name, case-folded.
-	Overrides Overrides
-	// DuplicateResolutions and NotPlannedResolutions replace, when
-	// non-empty, the corresponding default set rather than adding to it.
-	DuplicateResolutions  []string
-	NotPlannedResolutions []string
-}
-
-// Overrides are the optional per-key transition overrides. An empty field
-// leaves that key to the heuristic.
-type Overrides struct {
-	CloseCompleted  string
-	CloseNotPlanned string
-	CloseDuplicate  string
-	Reopen          string
-}
-
-func (c Config) duplicateSet() []string {
-	if len(c.DuplicateResolutions) > 0 {
-		return c.DuplicateResolutions
-	}
-	return DefaultDuplicateResolutions
-}
-
-func (c Config) notPlannedSet() []string {
-	if len(c.NotPlannedResolutions) > 0 {
-		return c.NotPlannedResolutions
-	}
-	return DefaultNotPlannedResolutions
-}
-
-// fold is the one name comparison: trimmed and case-folded.
-func fold(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
-
-// inSet reports whether name is in set, compared folded. An empty name is
-// in no set.
-func inSet(name string, set []string) bool {
-	n := fold(name)
-	if n == "" {
-		return false
-	}
-	for _, s := range set {
-		if fold(s) == n {
-			return true
-		}
-	}
-	return false
-}
-
-// readsNotPlanned reports whether a status or transition name means "not
-// planned": a not-planned resolution name, or Cancelled/Canceled.
-func (c Config) readsNotPlanned(name string) bool {
-	return inSet(name, c.notPlannedSet()) || inSet(name, cancelledNames)
-}
-
-// FromJira maps an issue's fields onto §5.6's state and close reason. It is
-// closed iff the status category is "done"; the reason follows the
-// resolution, with the null-resolution status-name fallback documented in
-// doc.go. duplicateOfKey is the key of an outward "Duplicate" link's target
-// when the reason is duplicate, else empty; the caller resolves it against
-// same-project imports (task 130 decision 17.4).
-func FromJira(f Fields, c Config) (state issuestate.State, reason issuestate.Reason, duplicateOfKey string) {
+// FromJira maps an issue's fields onto §5.6's state: closed iff the status
+// category is "done". The resolution never decides openness, and no close
+// reason is derived: vincent no longer mirrors a tracker's close (task 172
+// decision 2), so an upstream close is shown in the tracker's own words —
+// StatusText — rather than mapped.
+func FromJira(f Fields) issuestate.State {
 	if f.Status == nil || f.Status.StatusCategory.Key != CategoryDone {
-		return issuestate.Open, "", ""
+		return issuestate.Open
 	}
-	res := ""
-	if f.Resolution != nil {
-		res = f.Resolution.Name
-	}
-	switch {
-	case fold(res) == "":
-		if c.readsNotPlanned(f.Status.Name) {
-			return issuestate.Closed, issuestate.NotPlanned, ""
-		}
-		return issuestate.Closed, issuestate.Completed, ""
-	case inSet(res, c.duplicateSet()):
-		return issuestate.Closed, issuestate.Duplicate, duplicateTarget(f.IssueLinks)
-	case inSet(res, c.notPlannedSet()):
-		return issuestate.Closed, issuestate.NotPlanned, ""
-	default:
-		return issuestate.Closed, issuestate.Completed, ""
-	}
+	return issuestate.Closed
 }
 
-// duplicateTarget is the first outward "Duplicate" link's target key.
-func duplicateTarget(links []IssueLink) string {
-	for _, l := range links {
-		if fold(l.Type.Name) == "duplicate" && l.OutwardIssue != nil && l.OutwardIssue.Key != "" {
-			return l.OutwardIssue.Key
+// StatusText is the tracker's own words for the issue's state, as an
+// upstream note shows them (task 172 decision 16): the status name, then
+// the resolution after " · " when there is one — "Done · Won't Do". "" when
+// the issue carries no status.
+func StatusText(f Fields) string {
+	if f.Status == nil {
+		return ""
+	}
+	out := strings.TrimSpace(f.Status.Name)
+	if f.Resolution != nil {
+		if res := strings.TrimSpace(f.Resolution.Name); res != "" {
+			if out == "" {
+				return res
+			}
+			out += " · " + res
 		}
 	}
-	return ""
+	return out
 }
 
 // KindSeed normalizes an issue type name into a kind for a newly imported

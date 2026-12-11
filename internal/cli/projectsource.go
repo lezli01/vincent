@@ -1,11 +1,8 @@
 package cli
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"os"
 	"slices"
 	"strings"
 
@@ -36,7 +33,9 @@ func addIssueSourceFlags(cmd *cobra.Command) {
 	cmd.Flags().String("jira-jql", "",
 		`Optional JQL clause narrowing the issues of a binding's only Jira project; "" removes it`)
 	cmd.Flags().String("jira-mapping", "",
-		`Jira mapping override: a JSON file, or - for stdin; "" removes it`)
+		"Deprecated and ignored: vincent no longer writes to Jira, so there is nothing to map")
+	_ = cmd.Flags().MarkDeprecated("jira-mapping",
+		"vincent no longer writes to Jira (task 172), so it is ignored; it will be removed in a later release")
 }
 
 // issueSourceFlagsChanged reports whether any issue-source flag was given.
@@ -102,14 +101,6 @@ func issueSourceFromFlags(cmd *cobra.Command, current *apiclient.ProjectIssueSou
 		}
 		j.Projects[0].JQL = jql
 	}
-	if flags.Changed("jira-mapping") {
-		src, _ := flags.GetString("jira-mapping")
-		m, err := readJiraMapping(cmd, src)
-		if err != nil {
-			return nil, err
-		}
-		j.Mapping = m
-	}
 	req.Jira = &j
 	return req, nil
 }
@@ -124,33 +115,4 @@ func parseJiraProjects(specs []string) []apiclient.JiraProject {
 		out = append(out, apiclient.JiraProject{Key: strings.TrimSpace(key), JQL: strings.TrimSpace(jql)})
 	}
 	return out
-}
-
-// readJiraMapping reads --jira-mapping: "" removes the override, - reads
-// stdin, anything else is a file. Only JSON well-formedness is checked here,
-// because a malformed document cannot be sent at all; its fields are the
-// daemon's to judge.
-func readJiraMapping(cmd *cobra.Command, src string) (json.RawMessage, error) {
-	src = strings.TrimSpace(src)
-	if src == "" {
-		return nil, nil
-	}
-	var (
-		data []byte
-		err  error
-	)
-	if src == "-" {
-		data, err = io.ReadAll(cmd.InOrStdin())
-	} else {
-		// G304: the path is the invoking user's own flag, read with their
-		// own permissions; there is no boundary to cross.
-		data, err = os.ReadFile(src) //nolint:gosec // G304: see above
-	}
-	if err != nil {
-		return nil, fmt.Errorf("--jira-mapping: %w", err)
-	}
-	if !json.Valid(data) {
-		return nil, errors.New("--jira-mapping: not valid JSON")
-	}
-	return json.RawMessage(data), nil
 }

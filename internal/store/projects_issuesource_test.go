@@ -56,19 +56,18 @@ func TestIssueSourceEffective(t *testing.T) {
 	}
 }
 
-// TestUpdateProjectRebind is task 142.6 decision 4: a rebind marks the old
-// provider's live remotes missing, drops the sync row and announces each
-// touched issue, in the update's transaction; re-importing resets a remote to
-// live; a plain update touches neither.
+// TestUpdateProjectRebind is task 142.6 decision 4, as task 172 decision 14
+// amends it: a rebind marks the old provider's live remotes unbound, drops
+// the sync row and announces each touched issue, in the update's
+// transaction; re-importing resets a remote to live; a plain update touches
+// neither.
 func TestUpdateProjectRebind(t *testing.T) {
 	s := openTest(t)
 	ctx := t.Context()
 	p := testProject(t, s, "p1")
 	a := mustUpsertRemote(t, s, remoteIn(p.ID, "I_a", 1))
 	b := mustUpsertRemote(t, s, remoteIn(p.ID, "I_b", 2))
-	if err := s.SetIssueRemoteStatus(ctx, p.ID, "github", "I_b", RemoteStatusMoved, "x/y#1"); err != nil {
-		t.Fatal(err)
-	}
+	setUnbound(t, s, "I_b")
 	if err := s.PutIssueSyncState(ctx, IssueSyncState{ProjectID: p.ID, Provider: "github", Repo: "o/r", OK: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -94,15 +93,15 @@ func TestUpdateProjectRebind(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if gotA.Remote == nil || gotA.Remote.Status != RemoteStatusMissing {
-		t.Errorf("live remote after rebind = %+v, want missing", gotA.Remote)
+	if gotA.Remote == nil || gotA.Remote.Status != RemoteStatusUnbound {
+		t.Errorf("live remote after rebind = %+v, want unbound", gotA.Remote)
 	}
 	gotB, err := s.GetIssue(ctx, b.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if gotB.Remote == nil || gotB.Remote.Status != RemoteStatusMoved {
-		t.Errorf("moved remote after rebind = %+v, want moved kept", gotB.Remote)
+	if gotB.Remote == nil || gotB.Remote.Status != RemoteStatusUnbound {
+		t.Errorf("unbound remote after rebind = %+v, want it kept", gotB.Remote)
 	}
 	evs := issueEvents(t, s, EventIssueUpdated)
 	if len(evs) != updatesBefore+1 {
@@ -216,7 +215,7 @@ func TestUpdateProjectRebindKeepsStillBoundProjects(t *testing.T) {
 	for _, c := range []struct {
 		id   int64
 		want string
-	}{{eng.ID, RemoteStatusLive}, {ops.ID, RemoteStatusMissing}} {
+	}{{eng.ID, RemoteStatusLive}, {ops.ID, RemoteStatusUnbound}} {
 		got, err := s.GetIssue(ctx, c.id)
 		if err != nil {
 			t.Fatal(err)

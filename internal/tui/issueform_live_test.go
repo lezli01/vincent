@@ -203,11 +203,10 @@ func TestIssueWritesAgainstTheRealAPI(t *testing.T) {
 	}
 }
 
-// An imported issue's form takes its read-only rows from the DTO's
-// `editable`: title, description and labels are marked mirrored and refuse
-// to edit, while kind and priority save. Its close says it is written to
-// GitHub (130.10). Not parallel: a step's environment would mark the client
-// an agent, and an agent's close of an imported issue is refused.
+// An imported issue is vincent's own (task 172): its form edits the title
+// like a local issue's, its close runs without a word about the tracker,
+// and `u` dismisses the upstream note a tracker edit left. Not parallel: it
+// clears the step and chat markers so the client reads as a human.
 func TestImportedIssueFormAgainstTheRealAPI(t *testing.T) {
 	t.Setenv("VINCENT_TASK_ID", "")
 	t.Setenv(apiclient.EnvChatID, "")
@@ -230,29 +229,35 @@ func TestImportedIssueFormAgainstTheRealAPI(t *testing.T) {
 	if f == nil {
 		t.Fatal("i did not open the form")
 	}
-	if out := detail.render(160, 40); strings.Count(out, "mirrored from GitHub") != 3 {
-		t.Fatalf("want three mirrored rows:\n%s", out)
+	if out := detail.render(160, 40); strings.Contains(out, "not editable") || strings.Contains(out, "mirrored") {
+		t.Fatalf("an imported issue's form withholds a field:\n%s", out)
 	}
-	h.sendKey(keyPress("enter")) // the title row
-	if f.editing {
-		t.Fatal("a mirrored title opened for editing")
-	}
-	f.kind, f.priority = "bug", 1
+	f.title.SetValue("Dark mode, ours")
 	h.sendKey(keyPress("ctrl+s"))
-	h.p.until(10*time.Second, "the saved kind and priority", func() bool {
-		return detail.w.form == nil && detail.issue.Kind == "bug" && detail.issue.Priority == 1
+	h.p.until(10*time.Second, "the saved title", func() bool {
+		return detail.w.form == nil && detail.issue.Title == "Dark mode, ours"
 	})
+
+	// The tracker edits it: the poll's observation raises the note.
+	if _, _, err := h.st.UpsertRemoteIssue(ctx, store.RemoteIssue{
+		ProjectID: h.projectID, Provider: "github", RemoteKey: "I_41", Repo: "octo/web", Number: 41,
+		URL: "https://github.com/octo/web/issues/41", RemoteJSON: `{"state":"open"}`,
+		Title: "Dark mode (edited upstream)", Author: "octocat", State: issuestate.Open,
+	}, issuestate.Sync); err != nil {
+		t.Fatalf("observe: %v", err)
+	}
+	h.sendKey(keyPress("R"))
+	h.p.until(10*time.Second, "the upstream note", func() bool { return upstreamNoteText(detail.issue) != "" })
+	if detail.issue.Title != "Dark mode, ours" || !detail.issue.Attention {
+		t.Fatalf("the observation changed the issue: %+v", detail.issue)
+	}
+	h.sendKey(keyPress("u"))
+	h.p.until(10*time.Second, "the dismissed note", func() bool { return upstreamNoteText(detail.issue) == "" })
 
 	h.p.until(10*time.Second, "the close action", func() bool {
 		return slices.Contains(detail.issue.AvailableActions, "close")
 	})
 	h.sendKey(keyPress("X"))
-	h.sendKey(keyPress("enter")) // completed
-	lines, _ := detail.w.act.lines(400)
-	out := strings.Join(lines, "\n")
-	if !strings.Contains(out, issueWritesBack("GitHub")) {
-		t.Fatalf("the imported close does not say it is written to GitHub:\n%s", out)
-	}
-	h.sendKey(keyPress("y"))
+	h.sendKey(keyPress("enter")) // completed: runs at once, nothing to confirm
 	h.p.until(10*time.Second, "the close", func() bool { return detail.issue.State == "closed" })
 }

@@ -11,16 +11,16 @@ import (
 )
 
 // #1069: the board's summary edge says where issues come from, when they
-// last did, and what write-backs failed — and a failing import says so.
+// last did — and a failing import says so. Nothing is written back (task
+// 172), so there is no write-back count.
 func TestIssueBoardShowsSyncHealth(t *testing.T) {
 	now := time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC)
 	synced := now.Add(-5 * time.Minute)
 	healthy := apiclient.IssueSyncStatus{
 		Enabled: true, Provider: "github", Source: "octo/web", OK: true, LastSyncedAt: &synced,
-		WritesFailed: 1, WritesPending: 2,
 	}
 	text, bad := syncSummary(healthy, now)
-	if text != "octo/web · synced 5m ago · 1 write-back failed · 2 write-back pending" || !bad {
+	if text != "octo/web · synced 5m ago" || bad {
 		t.Errorf("healthy summary = %q (bad %v)", text, bad)
 	}
 	failing := apiclient.IssueSyncStatus{Enabled: true, Provider: "github", Source: "octo/web", Reason: "unauthorized"}
@@ -64,7 +64,6 @@ func TestIssueSyncHealthSurvivesNarrowWidths(t *testing.T) {
 		"origin_changed": {Enabled: true, Provider: "github", Source: "octo/web", Reason: "origin_changed"},
 		"jira unauthorized": {
 			Enabled: true, Provider: "jira", Source: "example.atlassian.net/PLAT", Reason: "unauthorized",
-			WritesFailed: 3, WritesConflict: 1, WritesPending: 2,
 		},
 	} {
 		v := issuesFixture()
@@ -123,10 +122,6 @@ func TestSyncSwitchedOffIsNotAFailure(t *testing.T) {
 		if !strings.Contains(text, syncReason(s.Reason)) {
 			t.Errorf("%s is not said: %q", s.Reason, text)
 		}
-	}
-	failed := apiclient.IssueSyncStatus{Provider: "github", Source: "octo/web", Reason: "github_disabled", WritesFailed: 1}
-	if _, bad := syncSummary(failed, now); !bad {
-		t.Error("a failed write-back under a switched-off source lost its failure tone")
 	}
 }
 

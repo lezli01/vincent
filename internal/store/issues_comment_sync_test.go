@@ -223,38 +223,6 @@ func TestIssueIDByRemoteKey(t *testing.T) {
 	}
 }
 
-// TestIssueSyncStateCommentFieldsRoundTrip: the comment pass's bookkeeping
-// is written and read like the issue pass's, and independently of it.
-func TestIssueSyncStateCommentFieldsRoundTrip(t *testing.T) {
-	s := openTest(t)
-	ctx := t.Context()
-	p := testProject(t, s, "p1")
-	wm := time.Date(2026, 9, 3, 1, 2, 3, 456, time.UTC)
-	since := wm.Add(-time.Minute)
-	want := IssueSyncState{
-		ProjectID: p.ID, Provider: "github", Repo: "o/r", OK: true,
-		CommentWatermark: &wm, CommentSince: &since, CommentETag: `W/"c"`,
-	}
-	if err := s.PutIssueSyncState(ctx, want); err != nil {
-		t.Fatal(err)
-	}
-	got, err := s.GetIssueSyncState(ctx, p.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(*got, want) {
-		t.Errorf("round trip:\n got %+v\nwant %+v", *got, want)
-	}
-	// Overwriting clears them like any other field of the row.
-	want.CommentWatermark, want.CommentSince, want.CommentETag = nil, nil, ""
-	if err := s.PutIssueSyncState(ctx, want); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := s.GetIssueSyncState(ctx, p.ID); got.CommentWatermark != nil || got.CommentSince != nil || got.CommentETag != "" {
-		t.Errorf("cleared = %+v", got)
-	}
-}
-
 // TestTaskSnapshotCarriesTheThread (task 130.16, decision 24.5): a task
 // created from an issue freezes its whole thread, oldest first; a later
 // comment leaves the stored snapshot alone; a fan-out lane keeps its

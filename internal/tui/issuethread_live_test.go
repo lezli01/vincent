@@ -18,8 +18,8 @@ import (
 // The issue thread on the detail (task 130 decision 24, 130.16) against the
 // **real** API handlers over httptest: the thread renders oldest first, `W`
 // writes a local comment through a stubbed $EDITOR, an empty buffer posts
-// nothing, a mirrored issue withholds the key, a mirrored edit re-reads on
-// issue.comment_updated, and a 409 that races the key surfaces as an error.
+// nothing, an imported issue's copied comment is marked and re-reads on
+// issue.comment_updated, and W writes a local comment there too.
 func TestIssueThreadAgainstTheRealAPI(t *testing.T) {
 	h := newNewTaskLiveHarness(t)
 	ctx := context.Background()
@@ -90,8 +90,9 @@ func TestIssueThreadAgainstTheRealAPI(t *testing.T) {
 		t.Errorf("the thread is not oldest first:\n%s", out)
 	}
 
-	// The imported issue's remote is live: its comment is marked, and W is
-	// withheld and refused.
+	// The imported issue: its copied comment is marked as GitHub's, and W
+	// writes a local comment beside it — an imported issue is vincent's own,
+	// and nothing is posted to its tracker (task 172 decision 1).
 	h.send(openIssueMsg{id: imported.ID, projectID: imported.ProjectID})
 	h.p.until(10*time.Second, "the imported issue's thread", func() bool {
 		return detail.loaded && detail.id == imported.ID && len(detail.comments) == 1
@@ -99,81 +100,36 @@ func TestIssueThreadAgainstTheRealAPI(t *testing.T) {
 	out = ansi.Strip(detail.render(120, 60))
 	for _, want := range []string{"octocat", "from github", "· github"} {
 		if !strings.Contains(out, want) {
-			t.Errorf("the mirrored thread is missing %q:\n%s", want, out)
+			t.Errorf("the imported thread is missing %q:\n%s", want, out)
 		}
 	}
-	if hasCommentRow(detail.liveBindings(bindingsFor(ctxIssue))) {
-		t.Error("W is offered on an issue mirrored from GitHub")
+	if !hasCommentRow(detail.liveBindings(bindingsFor(ctxIssue))) {
+		t.Error("W is withheld on an imported issue")
 	}
-	if strings.Contains(out, opKey(keymap.Comment)+" writes one") {
-		t.Errorf("the mirrored thread advertises W:\n%s", out)
-	}
-	detail.w.exec = fakeExec(t, func(string) error {
-		t.Error("W opened $EDITOR on a mirrored issue")
-		return nil
-	}, nil)
-	h.sendKey(keyPress("W"))
-	if !detail.status().bad || !strings.Contains(detail.status().text, "mirrored") {
-		t.Errorf("note = %q, want the mirrored refusal", detail.status().text)
+	if !slices.Contains(detail.issue.Editable, "body") {
+		t.Errorf("an imported issue's body is not editable: %v", detail.issue.Editable)
 	}
 
-	// A mirrored edit updates in place and re-reads on issue.comment_updated.
+	// A comment copied from the tracker updates in place and re-reads on
+	// issue.comment_updated (a re-pull writes it this way).
 	remote.Body, remote.UpdatedAt = "edited on github", posted.Add(time.Hour)
 	if _, err := h.st.UpsertRemoteIssueComment(ctx, imported.ID, remote); err != nil {
 		t.Fatalf("UpsertRemoteIssueComment: %v", err)
 	}
-	h.p.until(10*time.Second, "the mirrored edit", func() bool {
+	h.p.until(10*time.Second, "the copied edit", func() bool {
 		return len(detail.comments) == 1 && detail.comments[0].Body == "edited on github"
 	})
 	if out = ansi.Strip(detail.render(120, 60)); !strings.Contains(out, "· edited") {
 		t.Errorf("the edited comment is not marked:\n%s", out)
 	}
 
-	// A 409 that races the key — the view still thinking the thread local
-	// — surfaces as an error line, and nothing is written.
-	detail.issue.Commentable = true
-	detail.w.exec = fakeExec(t, func(path string) error { return os.WriteFile(path, []byte("too late"), 0o600) }, nil)
+	detail.w.exec = fakeExec(t, func(path string) error { return os.WriteFile(path, []byte("ours now"), 0o600) }, nil)
 	h.sendKey(keyPress("W"))
-	h.p.until(10*time.Second, "the refused comment's error", func() bool {
-		return !detail.posting && detail.status().bad && strings.Contains(detail.status().text, "comment on issue")
+	h.p.until(10*time.Second, "the imported issue's local comment", func() bool {
+		return len(detail.comments) == 2 && detail.comments[1].Body == "ours now"
 	})
-	if list, err := h.st.ListIssueComments(ctx, imported.ID); err != nil || len(list) != 1 {
-		t.Fatalf("a refused comment was written: %d comments, %v", len(list), err)
-	}
-
-	// A moved remote keeps the body sync's but gives the thread back
-	// (decision 24.3): W is offered, advertised, and the comment posts.
-	moved, _, err := h.st.UpsertRemoteIssue(ctx, store.RemoteIssue{
-		ProjectID: h.projectID, Provider: "github", RemoteKey: "I_42", Repo: "octo/web", Number: 42,
-		URL: "https://github.com/octo/web/issues/42", RemoteJSON: `{"state":"open"}`,
-		Title: "Transferred", Author: "octocat", State: issuestate.Open,
-	}, issuestate.Human)
-	if err != nil {
-		t.Fatalf("UpsertRemoteIssue: %v", err)
-	}
-	if err := h.st.SetIssueRemoteStatus(ctx, h.projectID, "github", "I_42", store.RemoteStatusMoved, "octo/elsewhere#1"); err != nil {
-		t.Fatalf("SetIssueRemoteStatus: %v", err)
-	}
-	h.send(openIssueMsg{id: moved.ID, projectID: moved.ProjectID})
-	h.p.until(10*time.Second, "the moved issue's detail", func() bool {
-		return detail.loaded && detail.id == moved.ID && detail.issue.Source != nil
-	})
-	if slices.Contains(detail.issue.Editable, "body") {
-		t.Fatalf("a moved issue's body is editable: %v", detail.issue.Editable)
-	}
-	if !hasCommentRow(detail.liveBindings(bindingsFor(ctxIssue))) {
-		t.Fatal("W is withheld on an issue whose remote moved")
-	}
-	if out = ansi.Strip(detail.render(120, 60)); !strings.Contains(out, opKey(keymap.Comment)+" writes one") {
-		t.Errorf("the moved issue's empty thread does not offer W:\n%s", out)
-	}
-	detail.w.exec = fakeExec(t, func(path string) error { return os.WriteFile(path, []byte("still ours"), 0o600) }, nil)
-	h.sendKey(keyPress("W"))
-	h.p.until(10*time.Second, "the moved issue's comment", func() bool {
-		return len(detail.comments) == 1 && detail.comments[0].Body == "still ours"
-	})
-	if detail.status().bad {
-		t.Errorf("note = %q, want the comment confirmed", detail.status().text)
+	if detail.status().bad || detail.comments[1].Remote {
+		t.Errorf("note = %q, comment %+v; want a confirmed local comment", detail.status().text, detail.comments[1])
 	}
 }
 

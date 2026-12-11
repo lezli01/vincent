@@ -1175,8 +1175,8 @@ is 0 outside a loop, so one workflow serves both kinds of task:
 string.
 
 `Comments` is a list too: the issue's discussion thread, oldest first and
-untruncated — local comments and the ones mirrored from GitHub or Jira alike —
-each with `Author` (the GitHub login, or the Jira display name, of a mirrored
+untruncated — local comments and the ones copied from GitHub or Jira alike —
+each with `Author` (the GitHub login, or the Jira display name, of a copied
 comment), `Body` and
 `CreatedAt`. A legacy `--github-issue` task has none.
 
@@ -1324,7 +1324,7 @@ prints, so `jq` written for `gh` reads it unchanged:
 | `stateReason` | `COMPLETED`, `NOT_PLANNED` or `DUPLICATE`; `null` while open |
 | `labels` | `[{"name": …}]` |
 | `author` | `{"login": …}` |
-| `comments` | the issue's thread at task creation, oldest first and untruncated, local and mirrored comments alike: `[{"author": {"login": …}, "body": …, "createdAt": …}]`; `[]` without comments and for a legacy task |
+| `comments` | the issue's thread at task creation, oldest first and untruncated, local and copied comments alike: `[{"author": {"login": …}, "body": …, "createdAt": …}]`; `[]` without comments and for a legacy task |
 | `id` | the vincent issue id; `null` for a legacy task |
 | `kind`, `priority` | the vincent issue's |
 | `source` | `{provider, repo, number, url, key}` for an imported issue; `null` for a local one. `key` is the display key (`"200"`, `"PROJ-12"`); `number` is `null` for Jira |

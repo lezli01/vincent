@@ -166,13 +166,15 @@ func (s *Store) SetIssueLabels(ctx context.Context, id int64, names []string, by
 
 // replaceLabelsAndAnnounceTx makes names cur's whole label set and returns
 // the issue.labels_changed event naming the set it ends with. The caller
-// bumps the version. A human or an agent creates `local` labels; sync
-// creates them with the issue's provider.
+// bumps the version. Every label it creates is `local`.
 func replaceLabelsAndAnnounceTx(ctx context.Context, tx *sql.Tx, cur *Issue, names []string, by issuestate.Actor) (*Event, error) {
-	source := labelSourceLocal
-	if by == issuestate.Sync && cur.Remote != nil {
-		source = cur.Remote.Provider
-	}
+	return replaceLabelsAndAnnounceSourceTx(ctx, tx, cur, names, labelSourceLocal, by)
+}
+
+// replaceLabelsAndAnnounceSourceTx is replaceLabelsAndAnnounceTx with the
+// catalogue source of a label it creates named: a re-pull's labels are the
+// provider's (task 172 decision 10), anyone else's are local.
+func replaceLabelsAndAnnounceSourceTx(ctx context.Context, tx *sql.Tx, cur *Issue, names []string, source string, by issuestate.Actor) (*Event, error) {
 	if err := replaceIssueLabelsTx(ctx, tx, cur.ProjectID, cur.ID, names, source); err != nil {
 		return nil, err
 	}

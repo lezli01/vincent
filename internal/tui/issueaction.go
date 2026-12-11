@@ -48,20 +48,6 @@ var issueCloseReasons = []pickerOption{
 	{value: "duplicate", label: "duplicate", note: "of another issue in this project"},
 }
 
-// What a state change on an imported issue says before it is made (task 130
-// decision 19.2, replaced by 130.10). A human's close or reopen of an issue
-// whose remote is live is written back, and this keypress is the consent
-// (task 069 decision 2); one whose remote has moved or is gone writes
-// nothing back, and its sync block says which. Both name the issue's
-// provider (task 142 decision 11.3).
-func issueWritesBack(provider string) string { return "this is written to " + provider + " too" }
-
-// issueRemoteLost says "the issue on GitHub", never "the GitHub issue", so
-// the "its remote" fallback reads too (review F18).
-func issueRemoteLost(provider string) string {
-	return "the issue on " + provider + " has moved or is gone, so this changes vincent's copy only"
-}
-
 // Issue-prompt messages.
 type (
 	// issueActionTargetMsg is the full issue `X` on the list read, so the
@@ -169,14 +155,11 @@ func (a *issueAction) begin(action string) tea.Cmd {
 	return a.confirmOrRun()
 }
 
-// confirmOrRun asks first only where there is something to say: on an
-// imported issue, whether the change is written to its provider.
+// confirmOrRun runs a close or reopen once its reason is chosen. It asks
+// nothing: a state change is vincent's own even on an imported issue, and
+// never reaches the tracker (task 172 decision 1).
 func (a *issueAction) confirmOrRun() tea.Cmd {
 	a.pick = nil
-	if a.imported() {
-		a.stage = iaConfirm
-		return nil
-	}
 	return a.run()
 }
 
@@ -293,6 +276,10 @@ func (a *issueAction) run() tea.Cmd {
 			out.issue, out.err = runHandoff(ctx, client, iss, action)
 		case issueActCancel:
 			out.issue, out.err = runCancel(ctx, client, iss)
+		case issueActRepull:
+			out.issue, out.err = client.RefreshIssue(ctx, id)
+		case issueActDismiss:
+			out.issue, out.err = client.DismissIssueUpstreamNote(ctx, id)
 		}
 		out.issue = cleanIssue(out.issue)
 		return out
@@ -307,6 +294,8 @@ func (a *issueAction) confirmText() []string {
 		return returnConfirmText(a.issue)
 	case issueActCancel:
 		return cancelConfirmText(a.issue)
+	case issueActRepull:
+		return repullConfirmText(a.issue)
 	case issueActForceDelete:
 		out := []string{
 			ref + " is held: " + a.cause,
@@ -327,19 +316,9 @@ func (a *issueAction) confirmText() []string {
 		if a.dupOf != nil {
 			what += " of #" + strconv.FormatInt(*a.dupOf, 10)
 		}
-		return []string{what + "?", a.forgeNote()}
+		return []string{what + "?"}
 	}
-	return []string{"Reopen " + ref + "?", a.forgeNote()}
-}
-
-// forgeNote says whether a state change on an imported issue reaches its
-// provider.
-func (a *issueAction) forgeNote() string {
-	provider := issueProvider(&a.issue)
-	if s := a.issue.Sync; s != nil && (s.Reason == "moved" || s.Reason == "gone") {
-		return issueRemoteLost(provider)
-	}
-	return issueWritesBack(provider)
+	return []string{"Reopen " + ref + "?"}
 }
 
 // lines draws the prompt for the bottom of the owning screen. Its prose
@@ -472,6 +451,8 @@ func actedNote(msg issueActedMsg) string {
 	switch msg.action {
 	case issueActReady, issueActUnready, issueActReturn:
 		return handoffActedNote(msg)
+	case issueActRepull, issueActDismiss:
+		return upstreamActedNote(msg)
 	case issueActCancel:
 		if msg.err != nil {
 			return "cancel the tasks of issue #" + strconv.FormatInt(msg.id, 10) + ": " + errString(msg.err)

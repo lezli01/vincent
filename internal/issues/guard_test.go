@@ -89,9 +89,10 @@ func ptr(v int64) *int64 { return &v }
 
 // TestForgeWriteGuard is task 137.7's one guard: a human is allowed as
 // itself; an agent only as a live handoff's task, for a capability its
-// grant names, on a target in its scope — and then as `handoff`.
+// grant names, on a target in its scope — and then as `handoff`. Since task
+// 172 it guards pull-request writes only.
 func TestForgeWriteGuard(t *testing.T) {
-	f := newGuardFixture(t, "issue.close", "issue.comment", "pull.merge")
+	f := newGuardFixture(t, "pull.merge")
 	ctx := t.Context()
 	handoffTask := ptr(f.handoff.TaskID)
 
@@ -103,8 +104,6 @@ func TestForgeWriteGuard(t *testing.T) {
 		cap  store.Capability
 		t    Target
 	}{
-		{"close an item's issue", store.CapIssueClose, Target{IssueID: f.claimed.ID}},
-		{"comment on an item's issue", store.CapIssueComment, Target{IssueID: f.claimed.ID}},
 		{"merge the handoff task's pull", store.CapPullMerge, Target{TaskID: f.handoff.TaskID}},
 		{"merge an item's delivering task's pull", store.CapPullMerge, Target{TaskID: f.delivering.ID}},
 	}
@@ -120,9 +119,8 @@ func TestForgeWriteGuard(t *testing.T) {
 		cap  store.Capability
 		t    Target
 	}{
-		{"no acting task (a chat marker)", Caller{By: issuestate.Agent}, store.CapIssueClose, Target{IssueID: f.claimed.ID}},
-		{"a task that is no handoff's", Caller{By: issuestate.Agent, TaskID: ptr(f.delivering.ID)}, store.CapIssueClose, Target{IssueID: f.claimed.ID}},
-		{"an issue that is not an item", Caller{By: issuestate.Agent, TaskID: handoffTask}, store.CapIssueClose, Target{IssueID: f.other.ID}},
+		{"no acting task (a chat marker)", Caller{By: issuestate.Agent}, store.CapPullMerge, Target{TaskID: f.handoff.TaskID}},
+		{"a task that is no handoff's", Caller{By: issuestate.Agent, TaskID: ptr(f.delivering.ID)}, store.CapPullMerge, Target{TaskID: f.delivering.ID}},
 		{"a pull outside the scope", Caller{By: issuestate.Agent, TaskID: handoffTask}, store.CapPullMerge, Target{TaskID: f.otherDelivering.ID}},
 		{"a capability not granted", Caller{By: issuestate.Agent, TaskID: handoffTask}, store.CapPullCreate, Target{TaskID: f.handoff.TaskID}},
 	}
@@ -135,66 +133,52 @@ func TestForgeWriteGuard(t *testing.T) {
 	if _, _, err := f.st.TransitionTask(ctx, f.handoff.TaskID, store.TaskRunning, store.TaskDone, store.TaskChange{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.svc.ForgeWrite(ctx, Caller{By: issuestate.Agent, TaskID: handoffTask}, store.CapIssueClose,
-		Target{IssueID: f.claimed.ID}); !errors.Is(err, ErrForgeWriteNeedsHuman) {
+	if _, err := f.svc.ForgeWrite(ctx, Caller{By: issuestate.Agent, TaskID: handoffTask}, store.CapPullMerge,
+		Target{TaskID: f.handoff.TaskID}); !errors.Is(err, ErrForgeWriteNeedsHuman) {
 		t.Errorf("a settled handoff = %v, want ErrForgeWriteNeedsHuman", err)
 	}
 }
 
-// TestGrantedIssueWrites: a granted close of an imported item is made as
-// `handoff`, carries handoff_id and enqueues set_state; a granted comment
-// is stored and enqueues add_comment; an ungranted agent is refused, and a
-// local issue needs no grant and stays `agent`.
-func TestGrantedIssueWrites(t *testing.T) {
-	f := newGuardFixture(t, "issue.close", "issue.comment")
+// TestImportedIssueWritesAreLocal: an imported issue is vincent's own (task
+// 172 decisions 1, 13). An agent with no grant closes, reopens, comments on
+// and edits one exactly as a local issue, attributed to itself; nothing is
+// queued for its tracker, and a retired issue grant is dropped.
+func TestImportedIssueWritesAreLocal(t *testing.T) {
+	f := newGuardFixture(t, "issue.close", "issue.comment", "pull.merge")
 	ctx := t.Context()
-	agent := Caller{By: issuestate.Agent, TaskID: ptr(f.handoff.TaskID)}
-
-	by, wctx, err := f.svc.IssueWriteAs(ctx, agent, store.CapIssueClose, f.claimed.ID)
-	if err != nil || by != issuestate.Handoff {
-		t.Fatalf("IssueWriteAs close = %s, %v; want handoff", by, err)
+	h, err := f.st.GetHandoff(ctx, f.handoff.ID)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := f.svc.Close(wctx, by, f.claimed.ID, "", nil); err != nil {
-		t.Fatalf("granted close: %v", err)
+	if got := h.Grant(); len(got) != 1 || got[0] != store.CapPullMerge {
+		t.Errorf("grant = %v, want the retired issue capabilities dropped", got)
+	}
+	if _, err := f.svc.Close(ctx, issuestate.Agent, f.other.ID, "", nil); err != nil {
+		t.Fatalf("agent close of an imported issue: %v", err)
 	}
 	ev := lastEvent(t, f.st, store.EventIssueStateChanged)
-	if ev.payload["by"] != string(issuestate.Handoff) || ev.payload["handoff_id"] != float64(f.handoff.ID) {
-		t.Errorf("state event payload = %v, want by handoff and handoff_id %d", ev.payload, f.handoff.ID)
+	if ev.payload["by"] != string(issuestate.Agent) {
+		t.Errorf("state event payload = %v, want by agent", ev.payload)
 	}
-	writes, err := f.st.IssueWrites(ctx, f.claimed.ID)
-	if err != nil || len(writes) != 1 || writes[0].Op != store.OutboxOpSetState || writes[0].Origin != issuestate.Handoff {
-		t.Fatalf("writes after the close = %+v, %v; want one set_state by handoff", writes, err)
+	if _, err := f.svc.Reopen(ctx, issuestate.Agent, f.other.ID); err != nil {
+		t.Fatalf("agent reopen of an imported issue: %v", err)
 	}
-
-	by, wctx, err = f.svc.IssueWriteAs(ctx, agent, store.CapIssueComment, f.claimed.ID)
-	if err != nil || by != issuestate.Handoff {
-		t.Fatalf("IssueWriteAs comment = %s, %v; want handoff", by, err)
+	if _, err := f.svc.Comment(ctx, issuestate.Agent, f.other.ID, "task 1", "landed"); err != nil {
+		t.Fatalf("agent comment on an imported issue: %v", err)
 	}
-	c, err := f.svc.Comment(wctx, by, f.claimed.ID, "task 1", "landed")
+	if _, err := f.svc.Comment(ctx, issuestate.Human, f.other.ID, "me", "hi"); err != nil {
+		t.Fatalf("human comment on an imported issue: %v", err)
+	}
+	got, err := f.svc.Get(ctx, f.other.ID)
 	if err != nil {
-		t.Fatalf("granted comment: %v", err)
+		t.Fatal(err)
 	}
-	writes, _ = f.st.IssueWrites(ctx, f.claimed.ID)
-	if len(writes) != 2 || writes[1].Op != store.OutboxOpAddComment || writes[1].CommentID == nil || *writes[1].CommentID != c.ID {
-		t.Fatalf("writes after the comment = %+v; want an add_comment for comment %d", writes, c.ID)
+	if ed := Editable(got); len(ed) != 5 {
+		t.Errorf("Editable = %v, want every field", ed)
 	}
-	if got, _ := f.svc.Get(ctx, f.claimed.ID); got.Sync == nil || got.Sync.Op != store.OutboxOpSetState {
-		t.Errorf("issue sync = %+v, want the state write, not the comment's", got.Sync)
-	}
-
-	// A human's comment on the same thread is still refused (decision 24.3).
-	if _, err := f.svc.Comment(ctx, issuestate.Human, f.claimed.ID, "me", "hi"); !errors.Is(err, ErrMirrored) {
-		t.Errorf("human comment = %v, want ErrMirrored", err)
-	}
-	// An ungranted agent is refused before anything is written.
-	if _, _, err := f.svc.IssueWriteAs(ctx, Caller{By: issuestate.Agent}, store.CapIssueComment, f.claimed.ID); !errors.Is(err, ErrForgeWriteNeedsHuman) {
-		t.Errorf("ungranted comment = %v, want ErrForgeWriteNeedsHuman", err)
-	}
-	// A local issue needs no grant: the actor stays agent.
-	local := mustCreate(t, f.svc, CreateInput{ProjectID: f.pid, Title: "local"})
-	by, _, err = f.svc.IssueWriteAs(ctx, Caller{By: issuestate.Agent}, store.CapIssueClose, local.ID)
-	if err != nil || by != issuestate.Agent {
-		t.Errorf("local close as = %s, %v; want agent", by, err)
+	title := "renamed here"
+	if _, err := f.svc.Update(ctx, issuestate.Agent, f.other.ID, got.Version, store.IssuePatch{Title: &title}); err != nil {
+		t.Fatalf("agent edit of an imported title: %v", err)
 	}
 }
 

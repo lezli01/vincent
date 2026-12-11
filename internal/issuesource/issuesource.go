@@ -9,8 +9,7 @@ import (
 )
 
 // The reason vocabulary the seam owns (task 142 decision 2). The strings
-// are the ones the sync row, the outbox and the API wire have always
-// carried — GitHub's own — so introducing the seam changes no value a
+// are the ones the sync row and the API wire have always carried — GitHub's own — so introducing the seam changes no value a
 // client sees; a test pins each to its github.Reason* counterpart. A source
 // maps its provider's failures onto these in Classify; a failure it cannot
 // place is ReasonUnreachable, as GitHub's was.
@@ -26,22 +25,6 @@ const (
 	ReasonMoved        = "moved"
 	ReasonBadRequest   = "bad_request"
 	ReasonUnreachable  = "unreachable"
-)
-
-// The Jira write-back's chooser reasons (task 142.13): a vincent close or
-// reopen that no single available transition achieves exactly. Each is
-// terminal — the row fails and the local state stays as the human set it —
-// and a test pins each to its jiramap.Code* counterpart.
-const (
-	// ReasonNoTransition: no available transition achieves the request
-	// (or Jira offered none, which a missing Transition issues permission
-	// also causes).
-	ReasonNoTransition = "no_transition"
-	// ReasonAmbiguousTransition: several do, and vincent will not guess.
-	ReasonAmbiguousTransition = "ambiguous_transition"
-	// ReasonTransitionNeedsFields: the one that would needs a required
-	// screen field vincent does not set.
-	ReasonTransitionNeedsFields = "transition_needs_fields"
 )
 
 // Failure is a provider error as the sync's policy reads it.
@@ -102,8 +85,6 @@ type Issue struct {
 	// Remote is the issue as the store imports it. ProjectID is left zero
 	// for the caller; Provider, RemoteKey, Repo and Number are the source's.
 	Remote store.RemoteIssue
-	// StateValue is the provider's state as the outbox compares it.
-	StateValue store.IssueStateValue
 	// Comments is how many comments the provider counts on the issue; zero
 	// skips reading its thread when it is first imported.
 	Comments int
@@ -136,33 +117,17 @@ type Page struct {
 
 // Comment is one provider comment on an issue.
 type Comment struct {
-	// IssueNumber is the issue's number on a numbered provider, as a
-	// repository-wide listing names it; zero otherwise.
-	IssueNumber int
-	// Remote is the comment as the store mirrors it.
+	// Remote is the comment as the store copies it.
 	Remote store.RemoteIssueComment
 }
 
-// CommentQuery bounds one repository-wide comment listing.
-type CommentQuery struct {
-	Since time.Time
-	ETag  string
-}
-
-// CommentPage is one repository-wide comment listing, with Page's rules.
-type CommentPage struct {
-	Comments    []Comment
-	Unchanged   bool
-	ETag        string
-	Truncated   bool
-	ResumeSince time.Time
-}
-
 // Source is one issue provider. Every method but Provider, Bind, Locate and
-// Classify may make a network call; none keeps state between calls.
+// Classify may make a network call; none keeps state between calls. It
+// only reads: nothing is written to a provider's issues (task 172
+// decision 4).
 type Source interface {
 	// Provider is the provider column's value on every row this source
-	// writes: the sync row, the remote rows, the outbox's dispatch key.
+	// writes: the sync row and the remote rows.
 	Provider() string
 	// Bind derives project's binding at the point of use; ok is false when
 	// the project is not on this provider.
@@ -182,21 +147,9 @@ type Source interface {
 	GetIssue(ctx context.Context, b Binding, rem store.IssueRemote) (Issue, error)
 	// ListComments reads is's whole thread, at b.
 	ListComments(ctx context.Context, b Binding, is *Issue) ([]Comment, error)
-	// SetIssueState writes v onto rem's issue, at b.
-	SetIssueState(ctx context.Context, b Binding, rem store.IssueRemote, v store.IssueStateValue) error
-	// CreateComment posts body on rem's issue, at b, and returns the posted
-	// comment's remote key — the one ListComments will report it under.
-	CreateComment(ctx context.Context, b Binding, rem store.IssueRemote, body string) (remoteKey string, err error)
 	// Classify maps an error one of the calls above returned onto the
 	// seam's vocabulary. A nil error is the zero Failure.
 	Classify(err error) Failure
-}
-
-// RepoCommentLister is a source that lists every comment of a binding in
-// one conditional listing (GitHub's repository-wide since+ETag). Without
-// it, the importer reads the thread of each issue its pass listed.
-type RepoCommentLister interface {
-	ListRepoComments(ctx context.Context, b Binding, q CommentQuery) (CommentPage, error)
 }
 
 // PlaceholderAdopter is a source whose rows may be backfill placeholders

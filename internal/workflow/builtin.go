@@ -1179,7 +1179,7 @@ steps:
          from GitHub, or arriving by: sync from the issue's tracker —
          anything but issue labeled, unlabeled or assigned and pull request
          merged, and an absent match.action matches everything but the
-         opt-in lane_changed and handoff_changed.
+         opt-in lane_changed, handoff_changed and upstream_changed.
       8. A follow_up, retry or cancel action carries none of the keys a
          reaction refuses: permission, workflow, title, description, fields,
          issue, github_pull, merge_back, limits.max_task_cost_usd,
@@ -1212,8 +1212,10 @@ steps:
           that a paused task holds its group, so under the on_fire: propose
           default one unadmitted proposal stops the trigger until a human acts.
       16. Migrate github_issues to issues when the project imports its issues:
-          the same events (but no assigned) on the imported issues, arriving
-          by: sync from the tracker, with the task linked through issue:
+          a new issue arrives as opened by: sync, and a close, reopen or edit
+          on the tracker as the opt-in upstream_changed (item 22) — never as
+          closed, reopened or labeled, which on issues are always local — with
+          the task linked through issue:
           rendering .Event.issue_id, and match: by: human where the trigger's
           own agent writes issues. github_issues is deprecated, not removed.
           .Event.Issue.Number is the vincent id on issues, so a dedupe_key
@@ -1261,13 +1263,6 @@ steps:
           allowed_actors unless match.by leaves out sync.
       21. Issues from Jira. by: sync may be Jira's importer as well as
           GitHub's, and it stays untrusted for both: item 7 applies unchanged.
-          One row differs: a Jira issue's labeled or unlabeled by sync is
-          untrusted, because any editor of a Jira issue may label it, so on a
-          project that imports from Jira a trigger whose match.action can
-          match either from sync needs allowed_actors to fire on it at all —
-          without one it loads and silently never fires on a Jira label
-          change. Report such a trigger; adding allowed_actors names people,
-          which is the human's call.
           The provider is .Event.Issue.Source.Provider, so a trigger meant for
           one tracker's issues tests it in if:. A poll script that queries
           Jira becomes an issues trigger on that project only once vincent
@@ -1278,6 +1273,18 @@ steps:
           trigger. Otherwise the poll script stays, as it does for a project
           vincent does not sync from Jira and for JQL beyond the binding's
           narrowing clause.
+      22. Imported issues are vincent's own (task 172): a close, reopen,
+          relabel or edit on the tracker changes nothing in vincent and
+          fires no closed, reopened, labeled or unlabeled. A trigger that
+          relied on a tracker close arriving as closed by: sync — an echo of
+          "the ticket was resolved upstream" — never fires now: report it,
+          and propose match.action: upstream_changed with upstream_state:
+          closed (opt-in, by: sync, so it needs allowed_actors as item 7
+          says), whose task decides what to do with the vincent issue. Never
+          make it close the issue on its own unless the trigger's owner says
+          so. A grant naming issue.close or issue.comment is retired: it is
+          accepted and ignored for one release, then refused; report it and
+          leave it for the human to remove, as any grant change is theirs.
 
       ## What you may not change
 

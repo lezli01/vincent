@@ -586,26 +586,22 @@ A project's sync reason is in the `sync` row, in
 - **`unreachable`** — the site did not answer within the budget: check the
   URL in the binding and the network.
 
-A close or reopen of a Jira issue in vincent is written back to Jira as a
-transition. A write that gives up is counted in the `sync` row's
-`writes N pending, N failed, N conflict`, and the issue's own `sync` field
-(`vincent issue show`) carries its reason. Jira has no open/closed field, so
-three reasons are Jira's own (see
-[Jira write-back](../reference/api.md#jira-write-back)):
+vincent never writes to Jira, so there are no write-back failures to chase:
+closing a Jira issue in vincent leaves the ticket as it is. What can fail is
+a **re-pull** (`vincent issue refresh`, `P` on the issue), which reads one
+issue now and is refused, changing nothing, with:
 
-- **`no_transition`** — no transition the issue offers lands where the
-  change asks, such as no direct path from *In Review* to a Done status, or
-  none at all because the account lacks *Transition issues*. Close it in Jira,
-  grant the permission, or add a transition override to the project's
-  `jira.mapping`.
-- **`ambiguous_transition`** — several transitions qualify and vincent will
-  not guess. Name one in the mapping's `overrides`.
-- **`transition_needs_fields`** — the matching transition has a required
-  screen field vincent does not set. Make the field optional on that screen,
-  or make the change in Jira.
-
-A 403 on a transition or comment is `no_write_scope`: the token may read the
-project but not change it.
+- **`source_unavailable`** — `jira.enabled` is `false` or
+  `jira.poll_interval` is `0` (`why: disabled`), or no Jira client is wired
+  (`why: no_client`). Turn the switch back on.
+- **`upstream_unreadable`** — Jira no longer lets the account read the issue:
+  deleted, restricted, archived or outside the binding's JQL. The issue stays
+  as it is in vincent.
+- **`upstream_failed`** — the read failed for another reason, named in
+  `why` (`unauthorized`, `rate_limited`, `unreachable`, …); the list above
+  says what to do about each.
+- **`issue_not_imported`** — the issue was filed in vincent, or a rebind left
+  it `unbound`, so there is nothing to re-pull from.
 
 ## Workflows
 

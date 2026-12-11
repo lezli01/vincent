@@ -79,11 +79,11 @@ func TestValidateIssueSource(t *testing.T) {
 			store.IssueSource{Provider: "jira", JiraSite: "http://[::1]:9", JiraProjects: []store.JiraProject{{Key: "A"}}},
 		},
 		{
+			// A mapping is accepted and ignored (task 172 decision 16).
 			"jql and mapping", jiraReq("https://x.example", "A", "  labels = backend  ",
 				`{ "overrides": {"reopen": "Back to do"}, "duplicate_resolutions": ["Dup"] }`),
 			store.IssueSource{
 				Provider: "jira", JiraSite: "https://x.example", JiraProjects: []store.JiraProject{{Key: "A", JQL: "labels = backend"}},
-				JiraMappingJSON: `{"overrides":{"reopen":"Back to do"},"duplicate_resolutions":["Dup"]}`,
 			},
 		},
 	}
@@ -156,9 +156,6 @@ func TestValidateIssueSource(t *testing.T) {
 		{"order by", "ORDER BY", jiraReq("https://x.example", "A", "labels = x order  by created", "")},
 		{"newline", "single line", jiraReq("https://x.example", "A", "labels = x\nOR 1=1", "")},
 		{"long jql", "longer than", jiraReq("https://x.example", "A", strings.Repeat("a", maxJiraJQL+1), "")},
-		{"malformed mapping", "issue_source.jira.mapping", jiraReq("https://x.example", "A", "", `{"overrides":`)},
-		{"unknown mapping field", "issue_source.jira.mapping", jiraReq("https://x.example", "A", "", `{"reopen":"x"}`)},
-		{"array mapping", "issue_source.jira.mapping", jiraReq("https://x.example", "A", "", `["x"]`)},
 	}
 	for _, c := range bad {
 		t.Run(c.name, func(t *testing.T) {
@@ -235,8 +232,13 @@ func TestProjectIssueSourceOverAPI(t *testing.T) {
 		fmt.Sprint(projects[0]) != "map[jql:labels = x key:ENG]" || jira["project_key"] != nil {
 		t.Fatalf("bound issue_source = %v", src)
 	}
-	if m, _ := jira["mapping"].(map[string]any); m == nil {
-		t.Errorf("mapping = %v, want the override object", jira["mapping"])
+	// The deprecated mapping is accepted, ignored and not echoed (task 172
+	// decision 16).
+	if _, ok := jira["mapping"]; ok {
+		t.Errorf("mapping echoed: %v", jira["mapping"])
+	}
+	if stored, err := h.store.GetProject(t.Context(), id); err != nil || stored.IssueSource.JiraMappingJSON != "" {
+		t.Errorf("stored mapping = %q, %v; want none", stored.IssueSource.JiraMappingJSON, err)
 	}
 
 	// The sync status carries the bound site.
@@ -276,7 +278,7 @@ func TestProjectIssueSourceOverAPI(t *testing.T) {
 }
 
 // TestProjectRebindOverAPI: switching a GitHub-derived project to none marks
-// its imported remotes missing and drops the sync row; a JQL-only edit on a
+// its imported remotes unbound and drops the sync row; a JQL-only edit on a
 // jira project is not a rebind.
 func TestProjectRebindOverAPI(t *testing.T) {
 	repo := testrepo.Init(t, "main")
@@ -320,7 +322,7 @@ func TestProjectRebindOverAPI(t *testing.T) {
 		t.Error("rebind kept the sync row")
 	}
 	got, err := h.store.GetIssue(ctx, iss.ID)
-	if err != nil || got.Remote == nil || got.Remote.Status != store.RemoteStatusMissing {
+	if err != nil || got.Remote == nil || got.Remote.Status != store.RemoteStatusUnbound {
 		t.Fatalf("remote after rebind = %+v, %v; want missing", got, err)
 	}
 
@@ -375,7 +377,7 @@ func TestProjectRebindOverAPI(t *testing.T) {
 	if resp, out = h.doJSON(t, http.MethodPatch, path, list(opsP)); resp.StatusCode != http.StatusOK {
 		t.Fatalf("drop a project: %d %s", resp.StatusCode, out)
 	}
-	if got, err := h.store.GetIssue(ctx, eng.ID); err != nil || got.Remote == nil || got.Remote.Status != store.RemoteStatusMissing {
+	if got, err := h.store.GetIssue(ctx, eng.ID); err != nil || got.Remote == nil || got.Remote.Status != store.RemoteStatusUnbound {
 		t.Errorf("a dropped project's issue = %+v, %v; want missing", got, err)
 	}
 }
@@ -467,7 +469,7 @@ func TestProjectRepointRebinds(t *testing.T) {
 				if !errors.Is(err, store.ErrNotFound) {
 					t.Errorf("sync row after a rebinding re-point = %+v, %v; want ErrNotFound", st, err)
 				}
-				if got.Remote.Status != store.RemoteStatusMissing {
+				if got.Remote.Status != store.RemoteStatusUnbound {
 					t.Errorf("remote after a rebinding re-point = %q, want missing", got.Remote.Status)
 				}
 				return
@@ -479,5 +481,20 @@ func TestProjectRepointRebinds(t *testing.T) {
 				t.Errorf("remote after a same-provider re-point = %q, want live", got.Remote.Status)
 			}
 		})
+	}
+}
+
+// TestSendsJiraMapping: only a non-null mapping under jira is warned about.
+func TestSendsJiraMapping(t *testing.T) {
+	for raw, want := range map[string]bool{
+		`{"provider":"jira","jira":{"site":"https://x","mapping":{"overrides":{}}}}`: true,
+		`{"provider":"jira","jira":{"site":"https://x","mapping":null}}`:             false,
+		`{"provider":"jira","jira":{"site":"https://x"}}`:                            false,
+		`{"provider":"none"}`: false,
+		`not json`:            false,
+	} {
+		if got := sendsJiraMapping(json.RawMessage(raw)); got != want {
+			t.Errorf("sendsJiraMapping(%s) = %v, want %v", raw, got, want)
+		}
 	}
 }

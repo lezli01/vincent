@@ -4,7 +4,7 @@ description: Create, edit, review, arm, and debug vincent event triggers, the YA
 license: LICENSE.txt
 metadata:
   author: lezli01
-  version: 1.7.3
+  version: 1.8.0
 ---
 
 # vincent Triggers
@@ -113,11 +113,23 @@ before changing the design.
   - It takes no `command` and no `poll_interval`; it is woken by each issue
     change the daemon commits, and works on a project with no GitHub remote.
   - Events: `opened`, `closed`, `reopened`, `labeled`, `unlabeled`, and the
-    opt-in `lane_changed` and `handoff_changed`. There is no `assigned` (a vincent issue has no
+    opt-in `lane_changed`, `handoff_changed` and `upstream_changed`. There is no `assigned` (a vincent issue has no
     assignee), and it is refused. Edits, comments and deletes fire nothing.
   - `.Event.by` says who made the change: `human`, `agent` (a task's agent
-    over MCP), `sync` (the issue's tracker, through the importer) or, on `lane_changed`
+    over MCP), `sync` (the importer: an issue's import as `opened`, and
+    `upstream_changed`) or, on `lane_changed`
     only, `task` (a root task's start, finish, delete or restore moved it).
+  - **An imported issue is vincent's own.** Closing, relabelling or editing
+    it on its tracker changes nothing here, so `closed`, `reopened`,
+    `labeled` and `unlabeled` are always a local change. What moved upstream
+    is **`upstream_changed`**, opt-in like `lane_changed`, always `by:
+    sync`: `.Event.upstream_state` is `open` or `closed`,
+    `.Event.state_changed` and `.Event.content_changed` say whether the state
+    or the title, body or labels moved, and `.Event.upstream_status` is the
+    tracker's own words for a close (`Done · Won't Do`, `not_planned`). A
+    trigger that should react to a tracker close matches `match: {action:
+    upstream_changed, upstream_state: closed}` — and closes the vincent issue
+    itself only if a human said so.
   - **`lane_changed`** fires when the issue's board lane moves (`open`,
     `in_progress`, `hand_off`, `done`). `.Event.lane` is the lane moved to,
     `.Event.from_lane` the lane moved from, and `.Event.task_id` the task
@@ -135,9 +147,7 @@ before changing the design.
     an item's first resolution),
     `.Event.handoff_id` the handoff and `.Event.task_id` its task.
     `.Event.by` is the item's actor: `handoff`, `human`, `agent` or
-    `settle` are local; `sync` — a tracker close resolving a waiting item —
-    is not, so a trigger that can match it from sync needs
-    `allowed_actors`, as `closed` does.
+    `settle`, all local.
   - **Hand-off echo loops.** A `lane: hand_off` trigger whose task is
     created for the same issue moves it back to `in_progress`, and to
     `hand_off` again when that task finishes. Set
@@ -147,19 +157,12 @@ before changing the design.
     re-fire itself. Write `match: {by: human}` unless the user wants agent
     changes to fire, and keep `limits.max_per_hour` as the backstop.
   - **Trust.** `human` and `agent` changes are local and trusted. A `sync`
-    change arrives from the issue's tracker (GitHub or Jira), whose author
-    someone outside this machine controls, so it follows `github_issues`'
-    rule: `labeled` and `unlabeled` are trusted from GitHub (a judgement
-    made against GitHub's roles, where labelling needs triage) and
-    untrusted from Jira, where anyone who may edit the issue may label it —
-    a Jira label change by `sync` goes through `allowed_actors`, and on a
-    trigger that names none it never fires;
-    `opened`, `closed`, `reopened`, `lane_changed` and `handoff_changed`
-    (which sync delivers only for a tracker close or reopen) need
-    `allowed_actors`, matched
-    against the issue's author. A trigger that can match one of those from
-    sync is refused without `allowed_actors` — unless its `match.by` leaves
-    `sync` out. `allowed_actors` never refuses a local person's change.
+    event — an `opened` import or an `upstream_changed` — comes from the
+    issue's tracker (GitHub or Jira), whose author someone outside this
+    machine controls, so it needs `allowed_actors`, matched against the
+    issue's author. A trigger that can match one from sync is refused
+    without `allowed_actors` — unless its `match.by` leaves `sync` out.
+    `allowed_actors` never refuses a local person's change.
   - Link the task with `action.issue: '{{ .Event.issue_id }}'`.
 - **`github_issues` is deprecated**; use `issues` when the project imports
   its GitHub issues. It keeps firing, and `vincent trigger apply` and
@@ -274,8 +277,10 @@ limits:
     `priority`). A selection that finds nothing is refused
     (`nothing_to_hand_off`), which does not spend the dedupe key.
   - `grant` lists the forge-write capabilities the handoff's agent may use:
-    `issue.comment`, `issue.close`, `pull.create`, `pull.comment`,
-    `pull.merge`, `pull.close`, `checks.rerun`. Adding one is arming: the
+    `pull.create`, `pull.comment`, `pull.merge`, `pull.close`,
+    `checks.rerun`. Closing or commenting on an issue needs none — an
+    imported issue is vincent's own — and a retired `issue.comment` or
+    `issue.close` still loads but grants nothing. Adding one is arming: the
     TUI asks first and `vincent trigger apply` refuses a staged file that
     adds one. Never add or widen a grant yourself; name in your summary the
     capabilities a human must add.

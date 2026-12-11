@@ -23,11 +23,9 @@ const jiraDefaultPageCap = 10
 
 // Jira is the Jira Cloud source (issue #908, task 142 decision 9): a
 // *jira.Client per bound site behind the seam. It also implements
-// BulkGetter, BindingResolver, ProjectLocator and LaggingLister, and
-// deliberately not RepoCommentLister
-// (Jira has no project-wide comment feed, so the importer reads each listed
-// issue's thread) nor PlaceholderAdopter (no Jira row is a backfill
-// placeholder).
+// BulkGetter, BindingResolver and ProjectLocator, and deliberately not
+// PlaceholderAdopter (no Jira row is a backfill placeholder). It only
+// reads (task 172 decision 4).
 type Jira struct {
 	newClient func(site string) *jira.Client
 }
@@ -37,7 +35,6 @@ var (
 	_ BulkGetter      = (*Jira)(nil)
 	_ BindingResolver = (*Jira)(nil)
 	_ ProjectLocator  = (*Jira)(nil)
-	_ LaggingLister   = (*Jira)(nil)
 )
 
 // NewJira is the Jira source. newClient builds the client for a binding's
@@ -51,8 +48,7 @@ func NewJira(newClient func(site string) *jira.Client) *Jira {
 type jiraRef struct {
 	client *jira.Client
 	// scopes are the bound projects, in the binding's order (task 146).
-	scopes  []jiraScope
-	mapping jiramap.Config
+	scopes []jiraScope
 }
 
 // jiraScope is one bound project: its key, its extra JQL ("" for none), and
@@ -69,8 +65,7 @@ func (*Jira) Provider() string { return issueprovider.Jira }
 // Bind reads project's Jira binding; it makes no call. The binding's key is
 // its project keys joined by commas — one key alone is just that key, which
 // is also what every imported row stores in repo (task 142 decision 9.4's
-// dated note). A mapping that does not parse falls back to the defaults:
-// the API refuses one at write time, so this is only a defence.
+// dated note).
 func (j *Jira) Bind(_ context.Context, project store.Project) (Binding, bool) {
 	src := project.IssueSource
 	if src.Provider != store.IssueProviderJira || strings.TrimSpace(src.JiraSite) == "" || j.newClient == nil {
@@ -85,11 +80,6 @@ func (j *Jira) Bind(_ context.Context, project store.Project) (Binding, bool) {
 	if len(ref.scopes) == 0 {
 		return Binding{}, false
 	}
-	mapping, err := jiramap.ParseConfig([]byte(src.JiraMappingJSON))
-	if err != nil {
-		mapping = jiramap.Config{}
-	}
-	ref.mapping = mapping
 	return NewBinding(ref.keyString(), ref), true
 }
 
@@ -356,52 +346,7 @@ func (*Jira) ListComments(ctx context.Context, b Binding, is *Issue) ([]Comment,
 	return out, nil
 }
 
-// SetIssueState writes v onto rem's issue (task 142.13, #909): it reads
-// the transitions available now, lets jiramap.ChooseTransition pick the one
-// that achieves v exactly — honouring the binding's override map, and never
-// degrading a reason — and performs it. A close as duplicate sets the
-// Duplicate resolution when the screen offers it and writes no issue link
-// (task 142 decision 9.7). A chooser failure is returned as its
-// *jiramap.ChooseError, which Classify reads as the error's Code.
-func (*Jira) SetIssueState(ctx context.Context, b Binding, rem store.IssueRemote, v store.IssueStateValue) error {
-	ref := jiraRefOf(b)
-	if ref == nil {
-		return &jira.Error{Op: "set issue state", Reason: jira.ReasonBadRequest, Err: errors.New("not a jira binding")}
-	}
-	action, reason := issuestate.Reopen, issuestate.Reason("")
-	if v.State == string(issuestate.Closed) {
-		action, reason = issuestate.Close, issuestate.Reason(v.Reason)
-	}
-	ts, err := ref.client.Transitions(ctx, rem.RemoteKey)
-	if err != nil {
-		return err
-	}
-	choice, err := jiramap.ChooseTransition(action, reason, ts, ref.mapping)
-	if err != nil {
-		var ce *jiramap.ChooseError
-		if len(ts) == 0 && errors.As(err, &ce) {
-			// Jira lists only the transitions the account may perform, so
-			// none at all is as likely a permission as a workflow.
-			ce.Detail = "Jira offered no transition at all; the account may lack the Transition issues permission"
-		}
-		return err
-	}
-	return ref.client.DoTransition(ctx, rem.RemoteKey, choice.TransitionID, choice.Resolution)
-}
-
-// CreateComment posts body, rendered from Markdown to ADF, on rem's issue
-// and returns Jira's comment id: the remote key ListComments reports it
-// under, so the comment sync updates the local comment in place (task 137
-// decision 6 parity).
-func (*Jira) CreateComment(ctx context.Context, b Binding, rem store.IssueRemote, body string) (string, error) {
-	ref := jiraRefOf(b)
-	if ref == nil {
-		return "", &jira.Error{Op: "add comment", Reason: jira.ReasonBadRequest, Err: errors.New("not a jira binding")}
-	}
-	return ref.client.AddComment(ctx, rem.RemoteKey, render.MarkdownToADF(body))
-}
-
-// LocateIn is the binding a Jira row is written through: its project's, for
+// LocateIn is the binding a Jira row is read through: its project's, for
 // the site and the credentials live there, never on the row. ok is false
 // when the project is no longer bound to Jira, or no longer binds the Jira
 // project key the row was imported from.
@@ -420,10 +365,6 @@ func (j *Jira) LocateIn(ctx context.Context, project store.Project, rem store.Is
 	return b, true
 }
 
-// ListingMayLag is the LaggingLister marker: Jira's search index trails a
-// write by seconds, so a listing can still show the pre-write status.
-func (*Jira) ListingMayLag() bool { return true }
-
 // Classify maps the client's reasons, which are the seam's strings, onto a
 // Failure, with a 429's Retry-After as ResetAt. A moved issue is
 // ReasonMoved at its new browse URL. Never ReasonGone: a Jira miss is
@@ -435,10 +376,6 @@ func (*Jira) Classify(err error) Failure {
 	var moved *jiraMovedError
 	if errors.As(err, &moved) {
 		return Failure{Reason: ReasonMoved, Location: moved.location}
-	}
-	var ce *jiramap.ChooseError
-	if errors.As(err, &ce) {
-		return Failure{Reason: ce.Code}
 	}
 	f := Failure{Reason: jira.ReasonOf(err)}
 	var jerr *jira.Error
@@ -517,15 +454,15 @@ func (ref *jiraRef) base() *url.URL {
 // the browse URL — never `self` — the URL. The assignee is kept in
 // remote_json only.
 func (ref *jiraRef) issueOf(is *jira.Issue) Issue {
-	return mapJiraIssue(is, ref.client.BrowseURL(is.Key), ref.base(), ref.mapping)
+	return mapJiraIssue(is, ref.client.BrowseURL(is.Key), ref.base())
 }
 
-func mapJiraIssue(is *jira.Issue, browseURL string, base *url.URL, mapping jiramap.Config) Issue {
+func mapJiraIssue(is *jira.Issue, browseURL string, base *url.URL) Issue {
 	project, number := splitJiraKey(is.Key)
 	if is.Fields.Project.Key != "" {
 		project = is.Fields.Project.Key
 	}
-	state, reason, _ := jiramap.FromJira(is.Fields.Fields, mapping)
+	state := jiramap.FromJira(is.Fields.Fields)
 	labels, _ := jiramap.Labels(is.Fields.Labels)
 	author := ""
 	if is.Fields.Reporter != nil {
@@ -538,7 +475,7 @@ func mapJiraIssue(is *jira.Issue, browseURL string, base *url.URL, mapping jiram
 		Title:      is.Fields.Summary,
 		Body:       render.HTMLToMarkdown(is.RenderedFields.Description, base),
 		Author:     author,
-		State:      state, CloseReason: reason, Labels: labels,
+		State:      state, Labels: labels,
 	}
 	if is.Fields.IssueType != nil {
 		ri.Kind = jiramap.KindSeed(is.Fields.IssueType.Name)
@@ -547,15 +484,14 @@ func mapJiraIssue(is *jira.Issue, browseURL string, base *url.URL, mapping jiram
 		updated := t.UTC()
 		ri.RemoteUpdatedAt = &updated
 	}
-	sv := store.IssueStateValue{State: string(issuestate.Open)}
 	if state == issuestate.Closed {
-		sv = store.IssueStateValue{State: string(issuestate.Closed), Reason: string(reason)}
+		ri.Status = jiramap.StatusText(is.Fields.Fields)
 	}
 	comments := 0
 	if is.Fields.Comment != nil {
 		comments = is.Fields.Comment.Total
 	}
-	return Issue{Remote: ri, StateValue: sv, Comments: comments}
+	return Issue{Remote: ri, Comments: comments}
 }
 
 // splitJiraKey splits PROJ-12 on its last "-" into the project key and the

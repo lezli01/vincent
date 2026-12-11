@@ -68,6 +68,10 @@ type Deps struct {
 	// probe then answers "no credential" and the issue endpoints refuse,
 	// which is exactly what a daemon with no reachable GitHub reports.
 	GitHub *github.Client
+	// IssueSources is each provider's issue source as the daemon has it now,
+	// for a re-pull (task 172 decision 10, POST /v1/issues/{id}/refresh). Nil
+	// answers every re-pull source_unavailable.
+	IssueSources IssueSourceFunc
 	// JiraHTTP is the HTTP client GET /v1/projects/{id}/jira probes Jira
 	// with (task 142.12). Nil is a default client with a sane timeout; tests
 	// substitute one bound to an httptest fake.
@@ -434,6 +438,8 @@ func (s *Server) buildHandler() http.Handler {
 	rt.handle(http.MethodDelete, "/v1/issues/{id}", s.handleIssueDelete)
 	rt.handle(http.MethodPost, "/v1/issues/{id}/close", s.handleIssueClose)
 	rt.handle(http.MethodPost, "/v1/issues/{id}/reopen", s.handleIssueReopen)
+	rt.handle(http.MethodPost, "/v1/issues/{id}/refresh", s.handleIssueRefresh)
+	rt.handle(http.MethodPost, "/v1/issues/{id}/upstream/dismiss", s.handleIssueUpstreamDismiss)
 	rt.handle(http.MethodPost, "/v1/issues/{id}/ready", s.handleIssueReady)
 	rt.handle(http.MethodPost, "/v1/issues/{id}/unready", s.handleIssueUnready)
 	rt.handle(http.MethodGet, "/v1/issues/{id}/comments", s.handleIssueComments)

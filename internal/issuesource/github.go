@@ -20,7 +20,7 @@ import (
 const ProviderGitHub = issueprovider.GitHub
 
 // GitHub is the GitHub source: *github.Client behind the seam. It also
-// implements RepoCommentLister and PlaceholderAdopter.
+// implements PlaceholderAdopter.
 type GitHub struct {
 	client *github.Client
 	git    *gitx.Git
@@ -28,7 +28,6 @@ type GitHub struct {
 
 var (
 	_ Source             = (*GitHub)(nil)
-	_ RepoCommentLister  = (*GitHub)(nil)
 	_ PlaceholderAdopter = (*GitHub)(nil)
 )
 
@@ -137,39 +136,6 @@ func (g *GitHub) ListComments(ctx context.Context, b Binding, is *Issue) ([]Comm
 	return out, nil
 }
 
-// ListRepoComments is github.Client.ListIssueComments: one conditional
-// listing of every issue comment in b's repository.
-func (g *GitHub) ListRepoComments(ctx context.Context, b Binding, q CommentQuery) (CommentPage, error) {
-	page, err := g.client.ListIssueComments(ctx, repoOf(b), q.Since, q.ETag)
-	if err != nil {
-		return CommentPage{}, err
-	}
-	out := CommentPage{
-		Unchanged: page.Unchanged, ETag: page.ETag,
-		Truncated: page.Truncated, ResumeSince: page.ResumeSince,
-	}
-	for i := range page.Comments {
-		out.Comments = append(out.Comments, commentOf(&page.Comments[i]))
-	}
-	return out, nil
-}
-
-// SetIssueState is github.Client.SetIssueState.
-func (g *GitHub) SetIssueState(ctx context.Context, b Binding, rem store.IssueRemote, v store.IssueStateValue) error {
-	_, err := g.client.SetIssueState(ctx, repoOf(b), rem.Number, v.State, v.Reason, v.DuplicateOf)
-	return err
-}
-
-// CreateComment is github.Client.CreateIssueComment; GitHub's integer
-// comment id, in decimal, is the remote key.
-func (g *GitHub) CreateComment(ctx context.Context, b Binding, rem store.IssueRemote, body string) (string, error) {
-	posted, err := g.client.CreateIssueComment(ctx, repoOf(b), rem.Number, body)
-	if err != nil {
-		return "", err
-	}
-	return strconv.FormatInt(posted.ID, 10), nil
-}
-
 // Classify is github.ReasonOf, with the rate limit's reset and a moved
 // issue's location.
 func (*GitHub) Classify(err error) Failure {
@@ -201,11 +167,10 @@ func splitRepo(s string) (github.Repo, bool) {
 }
 
 // commentOf maps a GitHub comment onto the store's shape. GitHub's integer
-// comment id is the remote key: it is what the repository listing and the
-// per-issue read agree on, so a comment both report is one row.
+// comment id is the remote key, so a comment a re-pull reads again is the
+// row the import wrote.
 func commentOf(c *github.IssueComment) Comment {
 	return Comment{
-		IssueNumber: c.IssueNumber,
 		Remote: store.RemoteIssueComment{
 			RemoteKey: strconv.FormatInt(c.ID, 10), Author: c.Author, Body: c.Body,
 			CreatedAt: c.CreatedAt.UTC(), UpdatedAt: c.UpdatedAt.UTC(),
@@ -229,7 +194,7 @@ type remoteJSON struct {
 
 // issueOf maps a GitHub issue onto the seam's shape.
 func issueOf(is *github.Issue) Issue {
-	return Issue{Remote: remoteIssue(is), StateValue: stateValue(is), Comments: is.Comments}
+	return Issue{Remote: remoteIssue(is), Comments: is.Comments}
 }
 
 // remoteIssue maps a GitHub issue onto the store's provider-neutral shape.
@@ -256,27 +221,12 @@ func remoteIssue(is *github.Issue) store.RemoteIssue {
 	}
 	if is.State == github.StateClosed {
 		ri.State = issuestate.Closed
-		// GitHub's state_reason is issuestate's vocabulary already; anything
-		// else (none, or "reopened" on a closed row) closes as completed.
-		reason, err := issuestate.ResolveReason(issuestate.RemoteClosed, issuestate.Reason(is.StateReason))
-		if err != nil {
-			reason = issuestate.Completed
-		}
-		ri.CloseReason = reason
+		// GitHub's own words for the close, shown verbatim in an upstream
+		// note (task 172 decision 16): "completed", "not_planned",
+		// "duplicate", or nothing.
+		ri.Status = is.StateReason
 	}
 	return ri
-}
-
-// stateValue is GitHub's issue as the outbox compares it.
-func stateValue(is *github.Issue) store.IssueStateValue {
-	if is.State != github.StateClosed {
-		return store.IssueStateValue{State: string(issuestate.Open)}
-	}
-	reason := is.StateReason
-	if !issuestate.ValidReason(issuestate.Reason(reason)) {
-		reason = string(issuestate.Completed)
-	}
-	return store.IssueStateValue{State: string(issuestate.Closed), Reason: reason}
 }
 
 func assignees(is *github.Issue) []string {

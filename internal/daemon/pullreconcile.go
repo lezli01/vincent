@@ -43,7 +43,7 @@ import (
 
 // PullReconciler links tasks to the pull requests opened from their
 // branches. It holds the IssueSyncer whose GitHub pass it runs, and shares
-// that syncer's store, config, git runner, client, clock and outbox.
+// that syncer's store, config, git runner, client and clock.
 type PullReconciler struct {
 	*IssueSyncer
 	// triggers is judged on the same tick (task 096.3, decision 31D); nil is
@@ -54,13 +54,6 @@ type PullReconciler struct {
 // WithTriggers makes the tick also judge GitHub triggers.
 func (r *PullReconciler) WithTriggers(m *trigger.Manager) *PullReconciler {
 	r.triggers = m
-	return r
-}
-
-// WithOutbox makes every tick — this reconciler's and the issue loop's —
-// wake the issue state write-back drain.
-func (r *PullReconciler) WithOutbox(o *IssueOutbox) *PullReconciler {
-	r.outbox = o
 	return r
 }
 
@@ -112,9 +105,6 @@ func (r *PullReconciler) Run(ctx context.Context) {
 // import. That is why GitHub's issue timer is this tick rather than the
 // issue loop's.
 func (r *PullReconciler) Tick(ctx context.Context) {
-	if r.outbox != nil {
-		defer r.outbox.Kick()
-	}
 	// The gate first, and it stops at the first "no" — exactly as the API's
 	// does. A disabled integration makes no call, and neither does a project
 	// whose origin is not a github.com remote.

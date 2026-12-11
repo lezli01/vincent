@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -32,13 +31,13 @@ const (
 	// one. details.issue carries the issue as it is now, so the client can
 	// rebase its edit without a second read.
 	issueReasonChanged = "issue_changed"
-	// issueReasonMirrored is a PATCH of an imported issue's title, body or
-	// labels (task 130.3 decision 2): those mirror the remote.
-	issueReasonMirrored = "issue_mirrored"
-	// issueReasonForgeWrite is an agent's close or reopen of an issue whose
-	// state writes back to GitHub (task 130 decision 10, task 130.10): only a
-	// human's act writes to a forge.
+	// issueReasonForgeWrite is an agent's pull-request write without a
+	// grant (task 137.7): only a human's act, or a handoff a human granted,
+	// writes to a forge. No issue write reaches one (task 172 decision 4).
 	issueReasonForgeWrite = "forge_write_needs_human"
+	// issueReasonNotImported is a re-pull of an issue with no live remote: a
+	// local issue, or one a rebind left unbound (task 172 decision 14).
+	issueReasonNotImported = "issue_not_imported"
 	// issueReasonWorkRunning is a ready or unready while one of the issue's
 	// root tasks has not settled (task 137 decision 13): the lane is
 	// in_progress whatever readiness says, and the run will write the
@@ -52,27 +51,21 @@ const (
 	issueReasonNotHandOff = "issue_not_hand_off"
 )
 
-// The sync states an imported issue's `sync` block reports (task 130.10).
-const (
-	issueSyncSynced   = "synced"
-	issueSyncPending  = "pending"
-	issueSyncFailed   = "failed"
-	issueSyncConflict = "conflict"
-)
-
-// issueSyncBody is an imported issue's write-back state: synced when its
-// newest write landed (or it never had one), pending while one waits —
-// reason says why it has not been sent, "disabled" say — failed with the
-// reason a write gave up on, conflict when GitHub changed the state first
-// and its value was adopted. A moved or missing remote is failed with
-// reason moved or gone: a state change there stays local.
-type issueSyncBody struct {
-	State  string `json:"state"`
-	Reason string `json:"reason,omitempty"`
-	// LastSyncedAt is when the issue last agreed with its remote: the
-	// import's last refresh, or the last write that landed, whichever is
-	// later.
-	LastSyncedAt *time.Time `json:"last_synced_at,omitempty"`
+// issueUpstreamNoteBody is an imported issue's upstream note (task 172
+// decisions 2, 6, 8): what moved upstream since the note was last cleared.
+// It changes nothing about the issue.
+type issueUpstreamNoteBody struct {
+	// State is "closed" for closed upstream, "open" for reopened upstream,
+	// omitted when the state did not move.
+	State string `json:"state,omitempty"`
+	// Status is the tracker's own words for a close ("Done · Won't Do",
+	// "not_planned"), omitted when it gave none.
+	Status string `json:"status,omitempty"`
+	// Changed is whether the title, body or labels moved upstream since the
+	// import or the last re-pull.
+	Changed bool `json:"changed"`
+	// At is when the note was last raised.
+	At *time.Time `json:"at,omitempty"`
 }
 
 // issueSourceBody is where an imported issue came from; null for a local one.
@@ -81,15 +74,21 @@ type issueSourceBody struct {
 	Repo     string `json:"repo"`
 	Number   int    `json:"number,omitempty"`
 	URL      string `json:"url,omitempty"`
-	// RemoteState is the state the remote last reported, read from the
-	// stored remote payload; omitted when it carries none.
+	// RemoteState is the state the poll last saw upstream, open or closed;
+	// the issue's own state need not match it (task 172 decision 2).
 	RemoteState string `json:"remote_state,omitempty"`
-	// LastSyncedAt is when the importer last wrote this issue from the
-	// remote (task 130.8); omitted when it never has.
+	// RemoteStatus is the tracker's own words for that state when it gave
+	// any ("Done · Won't Do", "not_planned"); omitted otherwise.
+	RemoteStatus string `json:"remote_status,omitempty"`
+	// LastSyncedAt is when the poll last looked at this issue upstream
+	// (task 130.8); omitted when it never has.
 	LastSyncedAt *time.Time `json:"last_synced_at,omitempty"`
-	// Status is what the last sweep learned of the remote: "moved" or
-	// "missing", omitted while it is live.
+	// Status is "unbound" when a rebind left the remote outside the
+	// project's binding (task 172 decision 14): it is no longer watched and
+	// cannot be re-pulled. Omitted while it is live.
 	Status string `json:"status,omitempty"`
+	// Note is the upstream note, null while none is raised.
+	Note *issueUpstreamNoteBody `json:"note"`
 	// Key, Ref, ShortRef and ProviderName are rendered by the daemon (task
 	// 142.8): a client prints them and never builds a reference from
 	// provider, repo and number itself. Key is the provider's display key
@@ -114,34 +113,6 @@ func newIssueSourceBody(provider, repo string, number int, url, key string) *iss
 	}
 }
 
-// renderIssueSyncBlock is iss's sync block, nil for a local issue.
-func renderIssueSyncBlock(iss *store.Issue) *issueSyncBody {
-	if !issues.Mirrored(iss) {
-		return nil
-	}
-	rem := iss.Remote
-	out := &issueSyncBody{State: issueSyncSynced, LastSyncedAt: rem.SyncedAt}
-	o := iss.Sync
-	if o != nil && o.Status == store.OutboxDone &&
-		(out.LastSyncedAt == nil || o.UpdatedAt.After(*out.LastSyncedAt)) {
-		at := o.UpdatedAt
-		out.LastSyncedAt = &at
-	}
-	switch {
-	case o != nil && o.Status == store.OutboxPending:
-		out.State, out.Reason = issueSyncPending, o.LastReason
-	case rem.Status == store.RemoteStatusMoved:
-		out.State, out.Reason = issueSyncFailed, "moved"
-	case rem.Status == store.RemoteStatusMissing:
-		out.State, out.Reason = issueSyncFailed, "gone"
-	case o != nil && o.Status == store.OutboxFailed:
-		out.State, out.Reason = issueSyncFailed, o.LastReason
-	case o != nil && o.Status == store.OutboxConflict:
-		out.State, out.Reason = issueSyncConflict, o.LastReason
-	}
-	return out
-}
-
 // issueRowBody is an issue as GET /v1/issues lists it: everything but the
 // body, which is unbounded prose a list never renders.
 type issueRowBody struct {
@@ -157,16 +128,14 @@ type issueRowBody struct {
 	CreatedByTaskID *int64           `json:"created_by_task_id,omitempty"`
 	Labels          []string         `json:"labels"`
 	Source          *issueSourceBody `json:"source"`
-	// Sync is an imported issue's state write-back (task 130.10); omitted
-	// for a local issue, which has nowhere to write.
-	Sync *issueSyncBody `json:"sync,omitempty"`
 	// Active is whether a root task created from the issue is unsettled;
 	// TaskCount counts those root tasks (task 130 decision 5).
 	Active    bool `json:"active"`
 	TaskCount int  `json:"task_count"`
 	// Lane is the issue's board lane (task 134 decision 2): `done` when
 	// closed, else derived from its root tasks. Attention is whether one of
-	// them is waiting on a person (decision 3), closed issues included.
+	// them is waiting on a person (decision 3), closed issues included, or
+	// an upstream note is raised (task 172 decision 8).
 	Lane      issuestate.Lane `json:"lane"`
 	Attention bool            `json:"attention"`
 	// MainWorktree is the issue's main branch and the main-role task
@@ -232,11 +201,6 @@ type issueBody struct {
 	AvailableActions []issuestate.Action `json:"available_actions"`
 	Tasks            issueTasksBody      `json:"tasks"`
 	Editable         []string            `json:"editable"`
-	// Commentable is whether a local comment is taken: false exactly while
-	// the remote is live (task 130 decision 24.3). It is not Editable's
-	// "body" — a moved or missing remote keeps the body sync's but gives
-	// the thread back — so a client reads it rather than inferring it.
-	Commentable bool `json:"commentable"`
 	// Prefill is what creating a task from this issue with `issue_id` would
 	// fill in (task 130.7), present only on GET /v1/issues/{id}?workflow=W:
 	// the declared-field half is a fact about a workflow. It is computed by
@@ -299,30 +263,20 @@ func renderIssueRow(iss *store.Issue) issueRowBody {
 			OccupantChatID: mw.OccupantChatID,
 		}
 	}
-	if issues.Mirrored(iss) {
+	if issues.Imported(iss) {
 		r := iss.Remote
 		row.Source = newIssueSourceBody(r.Provider, r.Repo, r.Number, r.URL, issues.RemoteKey(r))
-		row.Source.RemoteState = remoteState(r.RemoteJSON)
+		row.Source.RemoteState = string(r.Upstream.State)
+		row.Source.RemoteStatus = r.Upstream.Status
 		row.Source.LastSyncedAt = r.SyncedAt
 		row.Source.Status = r.Status
-		row.Sync = renderIssueSyncBlock(iss)
+		if n := r.Note; n.Raised() {
+			row.Source.Note = &issueUpstreamNoteBody{
+				State: string(n.State), Status: n.Status, Changed: n.Changed, At: n.At,
+			}
+		}
 	}
 	return row
-}
-
-// remoteState reads the `state` a provider's stored payload carries, "" when
-// it carries none or is not JSON.
-func remoteState(raw string) string {
-	if raw == "" {
-		return ""
-	}
-	var v struct {
-		State string `json:"state"`
-	}
-	if json.Unmarshal([]byte(raw), &v) != nil {
-		return ""
-	}
-	return strings.ToLower(v.State)
 }
 
 // renderIssue renders iss in full. The active task ids are a second read; a
@@ -358,7 +312,6 @@ func (s *Server) renderIssue(ctx context.Context, iss *store.Issue) issueBody {
 		AvailableActions: actions,
 		Tasks:            issueTasksBody{Count: iss.TaskCount, ActiveIDs: ids},
 		Editable:         issues.Editable(iss),
-		Commentable:      !issues.ThreadMirrored(iss),
 		Handoffs:         handoffs,
 	}
 }
@@ -431,12 +384,8 @@ func (s *Server) writeIssueError(w http.ResponseWriter, r *http.Request, id int6
 		writeError(w, http.StatusBadRequest, CodeValidationFailed, verr.Error())
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, CodeNotFound, err.Error())
-	case errors.Is(err, issues.ErrMirrored):
-		writeConflict(w, err.Error(), map[string]string{"reason": issueReasonMirrored})
-	case errors.Is(err, issues.ErrForgeWriteNeedsHuman):
-		// The prose names the issue's provider (task 142 decision 11.3):
-		// issues.ForgeWriteError builds it per issue.
-		writeConflict(w, err.Error(), map[string]string{"reason": issueReasonForgeWrite})
+	case errors.Is(err, store.ErrNotImported):
+		writeConflict(w, err.Error(), map[string]string{"reason": issueReasonNotImported})
 	case errors.Is(err, store.ErrInvalidIssueAction):
 		state := ""
 		if cur, gerr := s.deps.Store.GetIssue(r.Context(), id); gerr == nil {
@@ -901,13 +850,8 @@ func (s *Server) handleIssueClose(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength != 0 && !decodeJSON(w, r, &req) {
 		return
 	}
-	svc := issues.New(s.deps.Store)
-	by, ctx, err := svc.IssueWriteAs(r.Context(), forgeCaller(r), store.CapIssueClose, id)
-	if err != nil {
-		s.writeIssueError(w, r, id, "close issue", err)
-		return
-	}
-	iss, err := svc.Close(ctx, by, id, req.Reason, req.DuplicateOf)
+	ctx, by := r.Context(), issueActor(r)
+	iss, err := issues.New(s.deps.Store).Close(ctx, by, id, req.Reason, req.DuplicateOf)
 	if err != nil {
 		s.writeIssueError(w, r, id, "close issue", err)
 		return
@@ -926,13 +870,8 @@ func (s *Server) handleIssueReopen(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength != 0 && !decodeJSON(w, r, &req) {
 		return
 	}
-	svc := issues.New(s.deps.Store)
-	by, ctx, err := svc.IssueWriteAs(r.Context(), forgeCaller(r), store.CapIssueClose, id)
-	if err != nil {
-		s.writeIssueError(w, r, id, "reopen issue", err)
-		return
-	}
-	iss, err := svc.Reopen(ctx, by, id)
+	ctx, by := r.Context(), issueActor(r)
+	iss, err := issues.New(s.deps.Store).Reopen(ctx, by, id)
 	if err != nil {
 		s.writeIssueError(w, r, id, "reopen issue", err)
 		return
@@ -942,8 +881,7 @@ func (s *Server) handleIssueReopen(w http.ResponseWriter, r *http.Request) {
 
 // handleIssueReady implements POST /v1/issues/{id}/ready: the issue's
 // latest finished main-line delivery is marked ready to hand off (task 137
-// decision 13), by the request's actor. Its body, if any, is `{}`. It is a
-// local write, never a forge write, so a mirrored issue takes it too.
+// decision 13), by the request's actor. Its body, if any, is `{}`.
 func (s *Server) handleIssueReady(w http.ResponseWriter, r *http.Request) {
 	s.markIssueReadiness(w, r, "mark issue ready", s.deps.Store.MarkIssueReady)
 }

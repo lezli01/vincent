@@ -613,30 +613,20 @@ func runWithAgents(ctx context.Context, opts Options, agents *agent.Registry) er
 	// for either provider — so a slow Jira site never delays pull request
 	// linking.
 	//
-	// Since task 130.10 the issue state write-back drain runs beside them: a
-	// human's close or reopen of an imported issue enqueues a row in the
-	// transaction that makes it, and the drain sends it — woken by the
-	// enqueue, by every tick of either loop, and by a "sync now".
-	outbox := NewIssueOutbox(st, currentConfig, githubClient, logger)
+	// Nothing is written back (task 172): an imported issue is vincent's own,
+	// and the importer only imports new issues and notes what moved upstream.
 	reconciler := NewPullReconciler(st, currentConfig, git, githubClient, logger).
-		WithTriggers(triggers).WithOutbox(outbox)
+		WithTriggers(triggers)
 	issueSync := reconciler.IssueSyncer
 	// The Jira source (#908), so the Jira pass imports through the shared
-	// importer instead of recording no_client — and, since task 142.13
-	// (#909), the outbox too, so a human's close, reopen or granted handoff
-	// comment on a Jira issue is written back under `jira.enabled` and
-	// `jira.poll_interval`. One source serves both: it keeps no state.
+	// importer instead of recording no_client, and a re-pull reads through
+	// it too. One source serves both: it keeps no state.
 	jiraSrc := newJiraSource(currentConfig, os.Environ, nil)
 	issueSync.WithJiraSource(jiraSrc)
-	outbox.WithJiraSource(jiraSrc)
-	st.OnIssueSyncRequested(func(projectID int64) {
-		issueSync.RequestSync(projectID)
-		outbox.Kick()
-	})
-	st.OnIssueOutboxEnqueued(outbox.Kick)
+	sources := issueSources(currentConfig, githubClient, jiraSrc)
+	st.OnIssueSyncRequested(issueSync.RequestSync)
 	go reconciler.Run(ctx)
 	go issueSync.Run(ctx)
-	go outbox.Run(ctx)
 	// The release check (task 055, §12.3), the same shape again: one
 	// goroutine, config per tick, quiet failure. It is the daemon's first
 	// standing outbound call that fires for **every** install rather than
@@ -738,6 +728,7 @@ func runWithAgents(ctx context.Context, opts Options, agents *agent.Registry) er
 		Store:           st,
 		Git:             git,
 		GitHub:          githubClient,
+		IssueSources:    sources,
 		Worktrees:       worktrees,
 		Agents:          agents,
 		Catalog:         catalog,

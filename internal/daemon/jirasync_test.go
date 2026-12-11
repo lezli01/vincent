@@ -317,11 +317,13 @@ func TestJiraSyncEnabledAfterWiring(t *testing.T) {
 	}
 }
 
-// TestJiraSyncIncrementalChanges is proofs (2), (3), (4), (7) and (11): an
-// incremental tick picks up a title, body, label, state and comment change;
-// an overlap re-read writes nothing; a close in Jira closes the issue as
-// sync with the mapped reason; restricted comments never mirror and a
-// comment deleted in Jira stays here; and only search/jql is ever asked.
+// TestJiraSyncIncrementalChanges is proofs (2), (3), (4), (7) and (11), as
+// task 172 amends them: an incremental tick notes a title, body and label
+// change without writing the issue; an overlap re-read writes nothing; a
+// close in Jira leaves the issue open here and notes the close in Jira's
+// own words; restricted comments are never copied, the thread is the
+// import's and a comment deleted in Jira stays here; and only search/jql is
+// ever asked.
 func TestJiraSyncIncrementalChanges(t *testing.T) {
 	f := newJiraE2E(t, nil)
 	ctx := t.Context()
@@ -357,8 +359,7 @@ func TestJiraSyncIncrementalChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	doc := json.RawMessage(`{"type":"doc","version":1,"content":[{"type":"paragraph","content":[{"type":"text","text":"Second."}]}]}`)
-	added, err := f.fake.AddComment("10001", doc, "<p>Second.</p>", nil)
-	if err != nil {
+	if _, err := f.fake.AddComment("10001", doc, "<p>Second.</p>", nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.fake.AddComment("10001", doc, "<p>Secret.</p>", &fakejira.Visibility{Type: "group", Value: "admins"}); err != nil {
@@ -368,12 +369,16 @@ func TestJiraSyncIncrementalChanges(t *testing.T) {
 	f.tick()
 	f.wantOK()
 	iss := f.issue("10001")
-	if iss.Title != "Sync Jira issues, renamed" || strings.TrimSpace(iss.Body) != "A **new** body." ||
-		!slices.Equal(iss.Labels, []string{"jira", "sync"}) {
-		t.Errorf("after the edit: %q %q %v", iss.Title, iss.Body, iss.Labels)
+	if iss.Title == "Sync Jira issues, renamed" || slices.Equal(iss.Labels, []string{"jira", "sync"}) {
+		t.Errorf("an upstream edit wrote the issue: %q %v", iss.Title, iss.Labels)
 	}
-	if got := f.comments("10001"); !slices.Equal(got, []string{"20001:First.", added + ":Second."}) {
-		t.Errorf("comments = %v", got)
+	up := iss.Remote.Upstream
+	if up.Title != "Sync Jira issues, renamed" || strings.TrimSpace(up.Body) != "A **new** body." ||
+		!slices.Equal(slices.Sorted(slices.Values(up.Labels)), []string{"jira", "sync"}) || !iss.Remote.Note.Changed {
+		t.Errorf("after the edit: upstream %+v note %+v", up, iss.Remote.Note)
+	}
+	if got := f.comments("10001"); !slices.Equal(got, []string{"20001:First."}) {
+		t.Errorf("comments = %v, want the import's thread", got)
 	}
 
 	// (7) A comment deleted in Jira is kept here.
@@ -387,11 +392,11 @@ func TestJiraSyncIncrementalChanges(t *testing.T) {
 	f.advance(time.Minute)
 	f.tick()
 	f.wantOK()
-	if got := f.comments("10001"); !slices.Equal(got, []string{"20001:First.", added + ":Second."}) {
-		t.Errorf("after a remote delete, comments = %v, want both kept", got)
+	if got := f.comments("10001"); !slices.Equal(got, []string{"20001:First."}) {
+		t.Errorf("after a remote delete, comments = %v, want it kept", got)
 	}
 
-	// (4) Closing in Jira (done category, Won't Do) closes as sync, not planned.
+	// (4) Closing in Jira (done category, Won't Do) is noted, not mirrored.
 	since := f.maxEvent()
 	f.advance(time.Minute)
 	if err := f.fake.Transition("VIN-2", "31", map[string]any{"resolution": map[string]any{"name": "Won't Do"}}); err != nil {
@@ -401,24 +406,28 @@ func TestJiraSyncIncrementalChanges(t *testing.T) {
 	f.tick()
 	f.wantOK()
 	closed := f.issue("10002")
-	if closed.State != issuestate.Closed || closed.CloseReason != issuestate.NotPlanned {
-		t.Fatalf("VIN-2 = %s %s, want closed not_planned", closed.State, closed.CloseReason)
+	if closed.State != issuestate.Open || closed.Remote.Note.State != issuestate.Closed ||
+		!strings.Contains(closed.Remote.Note.Status, "Won't Do") {
+		t.Fatalf("VIN-2 = %s note %+v, want open here and the close noted in Jira's words", closed.State, closed.Remote.Note)
 	}
-	// An import announces one issue.updated naming what moved, "state"
-	// among it — the event a `type: issues` trigger reads.
+	// The observation announces one issue.upstream_changed and nothing
+	// that says the issue itself moved — the event a `type: issues`
+	// trigger's upstream_changed reads.
 	evs, err := f.store.ListEvents(ctx, store.EventFilter{
-		AfterID: since, Types: []string{store.EventIssueUpdated, store.EventIssueStateChanged},
+		AfterID: since, Types: []string{store.EventIssueUpdated, store.EventIssueStateChanged, store.EventIssueUpstreamChanged},
 	})
-	if err != nil || len(evs) != 1 {
-		t.Fatalf("issue events = %+v, %v; want one", evs, err)
+	if err != nil || len(evs) != 1 || evs[0].Type != store.EventIssueUpstreamChanged {
+		t.Fatalf("issue events = %+v, %v; want one issue.upstream_changed", evs, err)
 	}
 	var body struct {
-		ID int64  `json:"id"`
-		By string `json:"by"`
+		ID            int64  `json:"id"`
+		By            string `json:"by"`
+		UpstreamState string `json:"upstream_state"`
+		StateChanged  bool   `json:"state_changed"`
 	}
 	if err := json.Unmarshal(evs[0].Payload, &body); err != nil || body.By != string(issuestate.Sync) ||
-		body.ID != closed.ID || !strings.Contains(string(evs[0].Payload), `"state"`) {
-		t.Errorf("issue event %s payload = %s, want issue %d by sync naming state", evs[0].Type, evs[0].Payload, closed.ID)
+		body.ID != closed.ID || body.UpstreamState != "closed" || !body.StateChanged {
+		t.Errorf("issue event payload = %s, want issue %d closed upstream by sync", evs[0].Payload, closed.ID)
 	}
 
 	// (11) Only search/jql, never the retired search.
@@ -429,10 +438,10 @@ func TestJiraSyncIncrementalChanges(t *testing.T) {
 	}
 }
 
-// TestJiraSyncMovedAndMissing is proofs (5) and (6): a moved issue is
-// marked moved with its row rewritten to its new key and browse URL;
-// deleted and forbidden (archived) issues become missing, never deleted,
-// and return to live when they reappear.
+// TestJiraSyncMovedAndMissing is proofs (5) and (6), as task 172 decision
+// 7 amends them: a moved issue's row is rewritten to its new key and browse
+// URL, silently; deleted and forbidden (archived) issues are left exactly
+// as they were — never deleted, never marked.
 func TestJiraSyncMovedAndMissing(t *testing.T) {
 	f := newJiraE2E(t, nil)
 	f.tick()
@@ -448,42 +457,34 @@ func TestJiraSyncMovedAndMissing(t *testing.T) {
 	}
 	f.sweep()
 	f.wantOK()
-	moved := f.issue("10001").Remote
-	if moved.Status != store.RemoteStatusMoved || moved.Repo != "OPS" || moved.Number != 7 ||
-		moved.URL != f.ts.URL+"/browse/OPS-7" {
-		t.Errorf("moved remote = %+v", moved)
+	moved := f.issue("10001")
+	if r := moved.Remote; r.Status != store.RemoteStatusLive || r.Repo != "OPS" || r.Number != 7 ||
+		r.URL != f.ts.URL+"/browse/OPS-7" || r.Note.Raised() {
+		t.Errorf("moved remote = %+v", r)
 	}
 	gone := f.issue("10002")
-	if gone.Remote.Status != store.RemoteStatusMissing {
-		t.Errorf("deleted VIN-2 remote status = %q, want missing", gone.Remote.Status)
+	if gone == nil || gone.State != issuestate.Open || gone.Remote.Status != store.RemoteStatusLive || gone.Remote.Note.Raised() {
+		t.Errorf("deleted VIN-2 = %+v, want it left as it was", gone)
 	}
 
-	// Reappearance returns it to live.
+	// Forbidden (archived, or a lost grant) is left alone too.
 	if err := f.fake.Update(func(c *fakejira.Corpus) error {
 		for i := range c.Issues {
 			if c.Issues[i].ID == "10002" {
 				c.Issues[i].Fake = nil
-				c.Issues[i].Updated = f.now().Format(fakejira.TimeLayout)
 			}
 		}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	f.advance(time.Minute)
-	f.tick()
-	if r := f.issue("10002").Remote; r.Status != store.RemoteStatusLive {
-		t.Errorf("reappeared VIN-2 remote status = %q, want live", r.Status)
-	}
-
-	// Forbidden (archived, or a lost grant) is missing too.
 	if err := f.fake.Forbid("VIN-2"); err != nil {
 		t.Fatal(err)
 	}
 	f.sweep()
 	f.wantOK()
-	if r := f.issue("10002").Remote; r.Status != store.RemoteStatusMissing {
-		t.Errorf("forbidden VIN-2 remote status = %q, want missing", r.Status)
+	if is := f.issue("10002"); is == nil || is.Remote.Status != store.RemoteStatusLive || is.Remote.Note.Raised() {
+		t.Errorf("forbidden VIN-2 = %+v, want it left as it was", is)
 	}
 }
 
@@ -619,35 +620,6 @@ func TestJiraSyncFailureReasons(t *testing.T) {
 	}
 }
 
-// TestJiraSyncOutboxRowsStillWaitNoClient is proof (14), narrowed by #909:
-// a human close of an imported Jira issue enqueues a write that an outbox
-// with no Jira source holds as no_client, making no call. The daemon wires
-// one (jirawrite_test.go drains through it).
-func TestJiraSyncOutboxRowsStillWaitNoClient(t *testing.T) {
-	f := newJiraE2E(t, nil)
-	ctx := t.Context()
-	f.tick()
-	f.wantOK()
-	iss := f.issue("10001")
-	if _, err := f.store.TransitionIssue(ctx, iss.ID, issuestate.Close, issuestate.Completed, nil, issuestate.Human); err != nil {
-		t.Fatal(err)
-	}
-	outbox := NewIssueOutbox(f.store, func() config.Config { return f.cfg }, nil,
-		slog.New(slog.NewTextHandler(f.logs, nil)))
-	calls := len(f.requests())
-	outbox.Drain(ctx)
-	writes, err := f.store.IssueWrites(ctx, iss.ID)
-	if err != nil || len(writes) != 1 {
-		t.Fatalf("writes = %+v, %v; want one", writes, err)
-	}
-	if w := writes[0]; w.Status != store.OutboxPending || w.LastReason != outboxReasonNoClient {
-		t.Errorf("outbox row = %+v, want pending %s", w, outboxReasonNoClient)
-	}
-	if n := len(f.requests()); n != calls {
-		t.Errorf("the outbox made %d calls to Jira", n-calls)
-	}
-}
-
 // TestJiraSyncSeveralProjects is task 146 end to end: one binding naming
 // two Jira projects imports both in one walk, records each project's id,
 // follows a change in either, and an issue moved from one bound project to
@@ -691,8 +663,8 @@ func TestJiraSyncSeveralProjects(t *testing.T) {
 	f.advance(2 * time.Minute)
 	f.tick()
 	f.wantOK()
-	if title := f.issue(ops[1]).Title; title != "Renamed in OPS" {
-		t.Errorf("OPS issue title = %q, want the change", title)
+	if is := f.issue(ops[1]); is.Remote.Upstream.Title != "Renamed in OPS" || !is.Remote.Note.Changed {
+		t.Errorf("OPS issue upstream = %+v note %+v, want the change noted", is.Remote.Upstream, is.Remote.Note)
 	}
 
 	// Moving between bound projects is not leaving the binding.

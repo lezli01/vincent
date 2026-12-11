@@ -82,9 +82,12 @@ func TestBuiltinsDoNotCallSourceGitHubOnly(t *testing.T) {
 	}
 }
 
-// The trusted labeled/unlabeled exemption is verified against GitHub's roles
+// The trusted labeled/unlabeled exemption was judged against GitHub's roles
 // only (task 142 open question 11, review F4), so no trigger built-in — each
 // splices the vincent-triggers skill — may present it as settled for Jira.
+// Task 172 retired the question for the issues source: the sync never
+// relabels an imported issue, so labeled and unlabeled are always local,
+// and the built-ins must say so.
 func TestTriggerBuiltinsDoNotClaimJiraLabelTrust(t *testing.T) {
 	for name, src := range map[string]string{
 		CreateTriggerName:  CreateTriggerSource,
@@ -93,8 +96,8 @@ func TestTriggerBuiltinsDoNotClaimJiraLabelTrust(t *testing.T) {
 		if strings.Contains(src, "for every tracker alike") {
 			t.Errorf("%s says the sync trust table holds for every tracker alike", name)
 		}
-		if !strings.Contains(src, "GitHub's roles, where labelling needs triage") {
-			t.Errorf("%s no longer says the labeled exemption was judged against GitHub's roles", name)
+		if !strings.Contains(src, "`labeled` and `unlabeled` are always a local change") {
+			t.Errorf("%s no longer says an imported issue's label change is always local", name)
 		}
 	}
 }

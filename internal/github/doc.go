@@ -2,16 +2,16 @@
 // 068, task 069, task 130.5, spec §5.3, §13.2, §18). It answers whether this
 // project's `origin` is a github.com repository, whether this daemon can
 // reach it, what an issue and a pull request look like, and — for the issue
-// sync — every issue and comment that changed since a watermark. It acts on a
-// pull request, and on an issue's state, when a human asks it to.
+// sync — every issue that changed since a watermark. It acts on a pull
+// request when a human asks it to; it writes nothing to an issue (task 172).
 //
 // It was read-only until task 069 gave it one write, CreatePull, and that
 // posture is now dated rather than current: task 068.4 added MergePull,
 // ClosePull, ReopenPull, CommentPull and RerunFailedJobs (write.go), which is
-// decision record row 11 rewritten — vincent delivers, human-triggered — and
-// task 130.5 added SetIssueState (issuestate.go), which closes an issue with a
-// reason or reopens it (task 130 decisions 9 and 10: state is two-way, and
-// the write-back is a human's). The callers of runGHWrite, restWrite and
+// decision record row 11 rewritten — vincent delivers, human-triggered. Task
+// 130.5's issue state write, and task 137.7's issue comment, were removed by
+// task 172: an imported issue is vincent's own, and nothing is written back
+// to the tracker. The callers of runGHWrite, restWrite and
 // apiCall with a mutating method are the whole of what it writes. Every write
 // is reached only from a human in vincent — the routes in front of them are
 // excluded from the MCP tool surface (§13.4) — `github.enabled` gates them
@@ -68,12 +68,12 @@
 // labels and requested reviewers for that diff — as live as the rest of a
 // listing: nothing here stores one.
 //
-// The durable listings are the sync's (task 130.5, listing.go):
-// ListIssuesSince and ListIssueComments speak REST on both legs — `gh api -i`
-// and net/http — and parse with one decoder, so the legs agree by
-// construction. They walk `rel="next"` in ascending update order up to a page
-// cap, keep each issue's node id (the key a synced issue is stored under,
-// task 130 decision 2), drop pull request rows, and resume by watermark: a
+// The durable listing is the sync's (task 130.5, listing.go):
+// ListIssuesSince speaks REST on both legs — `gh api -i` and net/http — and
+// parses with one decoder, so the legs agree by construction. It walks
+// `rel="next"` in ascending update order up to a page cap, keeps each
+// issue's node id (the key a synced issue is stored under, task 130
+// decision 2), drops pull request rows, and resumes by watermark: a
 // capped walk is Truncated, and the caller calls again from ResumeSince and
 // dedupes the inclusive boundary by node id. A listing complete in one page
 // returns its ETag, and sending it back answers a 304 as Unchanged rather
@@ -82,11 +82,11 @@
 // request this package makes follows a redirect: a transferred issue is
 // `moved` with its new location, and a deleted one `gone` (reason.go).
 //
-// ListCommentsOfIssue is the one-off thread backfill beside them (task 130
-// decision 24, 130.16): one issue's whole `issues/{n}/comments`, oldest
-// first, unconditional and uncapped, through the same walk. The sync calls
-// it for an issue it imports for the first time when Issue.Comments — the
-// count only the REST reads carry — says there is a thread to fetch.
+// ListCommentsOfIssue is the thread read beside it (task 130 decision 24,
+// 130.16, task 172): one issue's whole `issues/{n}/comments`, oldest first,
+// unconditional and uncapped, through the same walk. The sync calls it for
+// an issue it imports, when Issue.Comments — the count only the REST reads
+// carry — says there is a thread to fetch, and a re-pull calls it again.
 // GetIssue is the same single-issue read, exported for the sync's daily
 // sweep of open issues the open listing no longer carries.
 //

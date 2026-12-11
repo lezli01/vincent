@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lezli01/vincent/internal/issueprovider"
 	"github.com/lezli01/vincent/internal/issuestate"
 	"github.com/lezli01/vincent/internal/store"
 )
@@ -47,36 +46,29 @@ func invalid(field, format string, args ...any) error {
 	return &ValidationError{Field: field, Message: fmt.Sprintf(format, args...)}
 }
 
-// ErrMirrored refuses a human or agent edit of the content an imported issue
-// mirrors from its remote — title, body and labels (task 130 decision 9,
-// task 130.3 decision 2). Sync is the one writer of those. The API maps it
-// to a 409 with details.reason issue_mirrored.
-var ErrMirrored = errors.New("title, body and labels of an imported issue are mirrored from its remote")
-
 // ErrForgeWriteNeedsHuman refuses an agent's forge write (task 130 decision
-// 10, task 130.10, narrowed by task 137 decision 6): a close, reopen or
-// comment that would reach an imported issue's forge, or a pull-request
+// 10, narrowed by task 137 decision 6 and task 172 decision 13): since
+// nothing is written to a tracker's issues any more, only a pull-request
 // write. A human's act writes to GitHub, and so does a live handoff's task
 // under a grant a human gave (ForgeWrite); nothing else does. An agent is an
 // MCP tool call, or a request a step or a chat agent sent (the API reads its
-// marker header). A local issue, and one whose remote moved or is missing,
-// writes nothing back and is not refused. The API maps it to a 409 with
-// details.reason forge_write_needs_human.
+// marker header). The API maps it to a 409 with details.reason
+// forge_write_needs_human.
 var ErrForgeWriteNeedsHuman = errors.New("only a human, or a handoff a human granted it, may write to the forge")
 
-// Mirrored reports whether iss carries content a remote owns: it has a live
-// remote row. A tombstone never joins an issue, so a local issue — and one
-// whose remote was dropped — is not mirrored.
-func Mirrored(iss *store.Issue) bool {
+// Imported reports whether iss came from a tracker and is still linked to
+// it: it has a remote row. A tombstone never joins an issue. Being imported
+// gives the tracker no authority over the issue (task 172 decision 1); it
+// is what an upstream note and a re-pull need.
+func Imported(iss *store.Issue) bool {
 	return iss != nil && iss.Remote != nil && iss.Remote.IssueID != nil
 }
 
 // Editable lists the fields a human or an agent may PATCH on iss, in a fixed
-// order, so a client renders the rule rather than reimplementing it.
-func Editable(iss *store.Issue) []string {
-	if Mirrored(iss) {
-		return []string{"kind", "priority"}
-	}
+// order, so a client renders the rule rather than reimplementing it. Every
+// issue's are the same since task 172 decision 3: an imported issue's
+// content is a snapshot, its own to edit.
+func Editable(*store.Issue) []string {
 	return []string{"title", "body", "labels", "kind", "priority"}
 }
 
@@ -151,8 +143,7 @@ func (s *Service) List(ctx context.Context, f store.IssueFilter) ([]*store.Issue
 
 // Update validates the fields p sets and applies them if the issue is still
 // at version; store.ErrIssueChanged when it is not. Fields and labels land
-// in one write. A human or an agent touching an imported issue's title,
-// body or labels gets ErrMirrored.
+// in one write.
 func (s *Service) Update(ctx context.Context, by issuestate.Actor, id, version int64, p store.IssuePatch) (*store.Issue, error) {
 	if err := checkActor(by); err != nil {
 		return nil, err
@@ -174,13 +165,6 @@ func (s *Service) Update(ctx context.Context, by issuestate.Actor, id, version i
 	if p.RemoveLabels, err = cleanLabels(p.RemoveLabels); err != nil {
 		return nil, err
 	}
-	touchesMirror := p.Title != nil || p.Body != nil || p.Labels != nil ||
-		len(p.AddLabels) > 0 || len(p.RemoveLabels) > 0
-	if touchesMirror {
-		if err := s.checkMirror(ctx, by, id, mirrorContent); err != nil {
-			return nil, err
-		}
-	}
 	if p.Title != nil {
 		title, err := cleanTitle(*p.Title)
 		if err != nil {
@@ -199,79 +183,6 @@ func (s *Service) Update(ctx context.Context, by issuestate.Actor, id, version i
 		}
 	}
 	return s.st.UpdateIssue(ctx, id, version, p, by)
-}
-
-// checkMirror refuses a non-sync write of an imported issue's mirrored
-// content. It reads before the write rather than inside it: the remote row
-// is created by an import and never re-attached, so the only race is an
-// issue being imported under a caller mid-edit, which sync's next pass
-// overwrites anyway.
-//
-// A granted handoff's comment passes on a thread that writes back to GitHub
-// (task 137.7): the store enqueues it there with the comment. A human's
-// stays refused (task 130 decision 24.3), and the handoff actor is only
-// ever the guard's answer (IssueWriteAs), never a caller's claim.
-func (s *Service) checkMirror(ctx context.Context, by issuestate.Actor, id int64, scope mirrorScope) error {
-	if by == issuestate.Sync {
-		return nil
-	}
-	iss, err := s.st.GetIssue(ctx, id)
-	if err != nil {
-		return err
-	}
-	mirrored := Mirrored(iss)
-	if scope == mirrorThread {
-		mirrored = ThreadMirrored(iss) && (by != issuestate.Handoff || !WritesBack(iss))
-	}
-	if mirrored {
-		return fmt.Errorf("issue %d: %w", id, ErrMirrored)
-	}
-	return nil
-}
-
-// mirrorScope names which of an imported issue's mirrors a write touches.
-type mirrorScope int
-
-const (
-	// mirrorContent is the title, body and labels: sync's for as long as a
-	// remote row is attached, whatever its status.
-	mirrorContent mirrorScope = iota
-	// mirrorThread is the comment thread (task 130 decision 24, 130.16).
-	mirrorThread
-)
-
-// ThreadMirrored reports whether iss's comment thread is GitHub's, so a
-// local comment on it is refused: it has a live remote. A moved or missing
-// remote is no longer listed, so nothing would mirror a comment over a local
-// one, and a tombstone has no issue — the thread is the issue's own again
-// (task 130 decision 24, 130.16).
-func ThreadMirrored(iss *store.Issue) bool {
-	return Mirrored(iss) && iss.Remote.Status == store.RemoteStatusLive
-}
-
-// WritesBack reports whether a state change of iss is written back to its
-// remote: it has a live remote of a provider that writes back (task 130.10,
-// widened from GitHub to issueprovider.WritesBack by task 142.5). A moved or
-// missing remote, or an unknown provider, keeps the change local.
-func WritesBack(iss *store.Issue) bool {
-	return Mirrored(iss) && issueprovider.WritesBack(iss.Remote.Provider) && iss.Remote.Status == store.RemoteStatusLive
-}
-
-// checkForgeWrite refuses an agent's state change of an issue that writes
-// back. Like checkMirror it reads before the write: a remote is attached by
-// an import, never by a human, so the race is an import landing mid-call.
-func (s *Service) checkForgeWrite(ctx context.Context, by issuestate.Actor, id int64) error {
-	if by != issuestate.Agent {
-		return nil
-	}
-	iss, err := s.st.GetIssue(ctx, id)
-	if err != nil {
-		return err
-	}
-	if WritesBack(iss) {
-		return ForgeWriteError(iss)
-	}
-	return nil
 }
 
 // Close closes the issue with reason; "" means completed. duplicateOf, when
@@ -293,9 +204,6 @@ func (s *Service) Close(ctx context.Context, by issuestate.Actor, id int64, reas
 	if err != nil {
 		return nil, invalid("reason", "%v", err)
 	}
-	if err := s.checkForgeWrite(ctx, by, id); err != nil {
-		return nil, err
-	}
 	iss, err := s.st.TransitionIssue(ctx, id, issuestate.Close, resolved, duplicateOf, by)
 	if errors.Is(err, store.ErrInvalidDuplicateOf) {
 		return nil, invalid("duplicate_of", "%v", err)
@@ -308,8 +216,8 @@ func (s *Service) Reopen(ctx context.Context, by issuestate.Actor, id int64) (*s
 	return s.Transition(ctx, by, id, issuestate.Reopen, "")
 }
 
-// Transition is the general entry Close and Reopen are spelled with, and the
-// one sync uses for RemoteClosed and RemoteReopened. Whether the action is
+// Transition is the general entry Close and Reopen are spelled with. Whether
+// the action is
 // legal from the issue's state for by is the store's to decide, inside its
 // transaction: store.ErrInvalidIssueAction when it is not.
 func (s *Service) Transition(ctx context.Context, by issuestate.Actor, id int64, action issuestate.Action, reason issuestate.Reason) (*store.Issue, error) {
@@ -323,9 +231,6 @@ func (s *Service) Transition(ctx context.Context, by issuestate.Actor, id int64,
 	if err != nil {
 		return nil, invalid("reason", "%v", err)
 	}
-	if err := s.checkForgeWrite(ctx, by, id); err != nil {
-		return nil, err
-	}
 	return s.st.TransitionIssue(ctx, id, action, resolved, nil, by)
 }
 
@@ -338,25 +243,14 @@ func (s *Service) SetLabels(ctx context.Context, by issuestate.Actor, id int64, 
 	if err != nil {
 		return nil, err
 	}
-	if err := s.checkMirror(ctx, by, id, mirrorContent); err != nil {
-		return nil, err
-	}
 	return s.st.SetIssueLabels(ctx, id, labels, by)
 }
 
-// Comment adds a local comment to the issue. A human's or an agent's
-// comment on an issue with a live remote is refused with ErrMirrored, the
-// way a title edit is (task 130 decision 24, 130.16): its thread is GitHub's,
-// mirrored read-only. The one exception is issuestate.Handoff — a granted
-// handoff's comment, as IssueWriteAs resolves it — which is stored and
-// enqueued to be posted to GitHub (task 137.7). The refusal comes
-// before any write, and before the body is looked at, so a mirrored issue
-// answers the same whatever was sent.
+// Comment adds a local comment to the issue. An imported issue's thread is
+// its own like the rest of it (task 172 decision 3), and the comment stays
+// in vincent.
 func (s *Service) Comment(ctx context.Context, by issuestate.Actor, issueID int64, author, body string) (*store.IssueComment, error) {
 	if err := checkActor(by); err != nil {
-		return nil, err
-	}
-	if err := s.checkMirror(ctx, by, issueID, mirrorThread); err != nil {
 		return nil, err
 	}
 	body = strings.TrimSpace(body)

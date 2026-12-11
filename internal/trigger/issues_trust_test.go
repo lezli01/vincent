@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/lezli01/vincent/internal/issueprovider"
-	"github.com/lezli01/vincent/internal/issuestate"
 	"github.com/lezli01/vincent/internal/store"
 )
 
@@ -81,48 +80,6 @@ func TestIssuesLabelTrustIsProviderAware(t *testing.T) {
 				t.Errorf("outcome = %q, want filtered", j.Outcome)
 			}
 		})
-	}
-}
-
-// TestJiraSyncLabelFailsClosed drives the decision through the real poll: an
-// imported Jira issue's label change by sync is filtered on a trigger with
-// no allowed_actors, and recorded in the ledger as filtered, while the same
-// change on a GitHub issue fires as it always has.
-func TestJiraSyncLabelFailsClosed(t *testing.T) {
-	h := newHarness(t)
-	ctx := t.Context()
-	upsert := func(provider, key string, labels []string) *store.Issue {
-		t.Helper()
-		iss, _, err := h.st.UpsertRemoteIssue(ctx, store.RemoteIssue{
-			ProjectID: 1, Provider: provider, RemoteKey: key, Repo: "o/r", Number: 7,
-			Title: "imported " + key, Author: "outsider", State: issuestate.Open, Labels: labels,
-		}, issuestate.Sync)
-		if err != nil {
-			t.Fatalf("UpsertRemoteIssue: %v", err)
-		}
-		return iss
-	}
-	gh := upsert(issueprovider.GitHub, "NODE_1", []string{"a"})
-	jira := upsert(issueprovider.Jira, "10007", []string{"a"})
-	h.write("lbl", issuesDoc("lbl", "match:\n  action: labeled\n"))
-	h.m.pollIssues(ctx)
-	upsert(issueprovider.GitHub, "NODE_1", []string{"a", "ready"})
-	upsert(issueprovider.Jira, "10007", []string{"a", "ready"})
-	h.m.pollIssues(ctx)
-
-	outcomes := map[int64]string{}
-	for _, r := range h.ledger("lbl") {
-		id, ok := parseIssueEventID(r.EventID)
-		if !ok {
-			t.Fatalf("ledger event id %q is not an issue event's", r.EventID)
-		}
-		outcomes[id] = r.Outcome
-	}
-	if len(outcomes) != 2 || outcomes[gh.ID] != store.DeliveryFired || outcomes[jira.ID] != store.DeliveryFiltered {
-		t.Errorf("outcomes = %v, want GitHub %d fired and Jira %d filtered", outcomes, gh.ID, jira.ID)
-	}
-	if n := len(h.api.requests()); n != 1 {
-		t.Errorf("replays = %d, want the GitHub one only", n)
 	}
 }
 

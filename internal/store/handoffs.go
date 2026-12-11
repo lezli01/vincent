@@ -443,27 +443,57 @@ type Capability string
 
 // Grant capabilities.
 const (
+	CapPullCreate  Capability = "pull.create"
+	CapPullComment Capability = "pull.comment"
+	CapPullMerge   Capability = "pull.merge"
+	CapPullClose   Capability = "pull.close"
+	CapChecksRerun Capability = "checks.rerun"
+)
+
+// The retired issue capabilities (task 172 decisions 4, 16): nothing is
+// written to a tracker's issues any more, so there is nothing for them to
+// grant. For one release a grant naming them is accepted and they are
+// dropped (GrantJSON, with DeprecatedGrants saying which); after it they
+// are refused as unknown.
+const (
 	CapIssueComment Capability = "issue.comment"
 	CapIssueClose   Capability = "issue.close"
-	CapPullCreate   Capability = "pull.create"
-	CapPullComment  Capability = "pull.comment"
-	CapPullMerge    Capability = "pull.merge"
-	CapPullClose    Capability = "pull.close"
-	CapChecksRerun  Capability = "checks.rerun"
 )
 
 // Capabilities lists the grant vocabulary in its documented order.
 var Capabilities = []Capability{
-	CapIssueComment, CapIssueClose, CapPullCreate, CapPullComment, CapPullMerge, CapPullClose, CapChecksRerun,
+	CapPullCreate, CapPullComment, CapPullMerge, CapPullClose, CapChecksRerun,
+}
+
+// RetiredCapabilities are the issue capabilities task 172 retired.
+var RetiredCapabilities = []Capability{CapIssueComment, CapIssueClose}
+
+// DeprecatedGrants returns the retired capabilities grant names, in the
+// order given and each once, so a caller can warn about what GrantJSON
+// drops (task 172 decision 16); nil when it names none.
+func DeprecatedGrants(grant []string) []string {
+	var out []string
+	for _, g := range grant {
+		c := Capability(strings.TrimSpace(g))
+		if slices.Contains(RetiredCapabilities, c) && !slices.Contains(out, string(c)) {
+			out = append(out, string(c))
+		}
+	}
+	return out
 }
 
 // GrantJSON validates a grant and encodes it for `grant_json`: every entry
 // must be in Capabilities, and the result is deduplicated and in the
-// vocabulary's order, so two spellings of one grant store the same text.
+// vocabulary's order, so two spellings of one grant store the same text. A
+// retired capability is dropped rather than refused, for one release
+// (task 172 decision 16).
 func GrantJSON(grant []string) (string, error) {
 	out := make([]Capability, 0, len(grant))
 	for _, g := range grant {
 		c := Capability(strings.TrimSpace(g))
+		if slices.Contains(RetiredCapabilities, c) {
+			continue
+		}
 		if !slices.Contains(Capabilities, c) {
 			return "", fmt.Errorf("unknown grant capability %q", g)
 		}

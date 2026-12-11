@@ -53,23 +53,23 @@ func TestIssueSourceFromFlags(t *testing.T) {
 		{
 			"bind jira", derived,
 			[]string{"--issue-source", "jira", "--jira-site", "https://x.example", "--jira-project", "OPS", "--jira-mapping", mapping},
-			`{"provider":"jira","jira":{"site":"https://x.example","projects":[{"key":"OPS","jql":""}],"mapping":{"overrides":{"reopen":"Again"}}}}`,
+			`{"provider":"jira","jira":{"site":"https://x.example","projects":[{"key":"OPS","jql":""}]}}`,
 		},
 		{
 			"jql only keeps the rest", bound,
 			[]string{"--jira-jql", "labels = b"},
-			`{"provider":"jira","jira":{"site":"https://acme.atlassian.net","projects":[{"key":"ENG","jql":"labels = b"}],"mapping":null}}`,
+			`{"provider":"jira","jira":{"site":"https://acme.atlassian.net","projects":[{"key":"ENG","jql":"labels = b"}]}}`,
 		},
 		{
 			"several projects, each with its jql", bound,
 			[]string{"--jira-project", "ENG", "--jira-project", " OPS : labels = \"a:b\" OR type = Bug", "--jira-project", "WEB:"},
 			`{"provider":"jira","jira":{"site":"https://acme.atlassian.net","projects":[{"key":"ENG","jql":""},` +
-				`{"key":"OPS","jql":"labels = \"a:b\" OR type = Bug"},{"key":"WEB","jql":""}],"mapping":null}}`,
+				`{"key":"OPS","jql":"labels = \"a:b\" OR type = Bug"},{"key":"WEB","jql":""}]}}`,
 		},
 		{
 			"--jira-project replaces the list", several,
 			[]string{"--jira-project", "WEB"},
-			`{"provider":"jira","jira":{"site":"https://acme.atlassian.net","projects":[{"key":"WEB","jql":""}],"mapping":null}}`,
+			`{"provider":"jira","jira":{"site":"https://acme.atlassian.net","projects":[{"key":"WEB","jql":""}]}}`,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -98,8 +98,15 @@ func TestIssueSourceFromFlags(t *testing.T) {
 	if err := os.WriteFile(bad, []byte(`{nope`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := sourceJSON(t, bound, "--jira-mapping", bad); err == nil {
-		t.Error("a malformed mapping file was accepted")
+	// --jira-mapping is deprecated and ignored (task 172): nothing is written
+	// to Jira, so a file it names is never read — even a malformed one — and
+	// the binding it is given with is the binding without it.
+	if got, err := sourceJSON(t, bound, "--jira-mapping", bad); err != nil ||
+		got != `{"provider":"jira","jira":{"site":"https://acme.atlassian.net","projects":[{"key":"ENG","jql":"labels = a"}]}}` {
+		t.Errorf("--jira-mapping alone = %s, %v; want the binding unchanged", got, err)
+	}
+	if f := newProjectEditCmd().Flags().Lookup("jira-mapping"); f == nil || f.Deprecated == "" {
+		t.Error("--jira-mapping is not marked deprecated")
 	}
 	// An issue-source flag alone is a change, so edit does not refuse it.
 	if _, err := patchJSON(t, "--issue-source", "none"); err != nil {

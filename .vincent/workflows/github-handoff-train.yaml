@@ -64,9 +64,12 @@
 # as one branch, opened as one public pull request, merged and its issues
 # closed — with an agent's review of the whole train, and its findings
 # resolved, in place of a person reading the diff (task 137 decisions 6 and
-# 9). The trigger's grant must therefore name `pull.create`, `pull.merge`,
-# `issue.comment` and `issue.close`: the daemon refuses every forge write a
-# step makes through vincent that the grant does not name.
+# 9). The trigger's grant must therefore name `pull.create` and
+# `pull.merge`: the daemon refuses every pull-request write a step makes
+# through vincent that the grant does not name. Closing and commenting on
+# the issues needs no grant since task 172 — an imported issue is vincent's
+# own and nothing is written back to GitHub; a grant that still names
+# `issue.comment` or `issue.close` is accepted and the retired name ignored.
 #
 # Only the writes go through vincent: `vincent github pr create` and `vincent
 # github pr merge` for the pull request, `vincent handoff deliver` for the
@@ -2473,17 +2476,17 @@ steps:
     timeout: 5m
     # Only after `merged` confirmed the merge at the pushed commit. Every
     # unresolved item is recorded delivered and its issue closed with its
-    # own delivery's suggested close_reason, through vincent's outbox and
-    # attributed to the handoff — the trigger's grant must name
-    # `issue.comment` and `issue.close`. No `--close` is passed (#1042): one
+    # own delivery's suggested close_reason, here in vincent and attributed
+    # to the handoff (task 172: nothing is written back to GitHub, and no
+    # grant is needed). No `--close` is passed (#1042): one
     # explicit reason would override every item's suggestion, and a run
     # that delivered only part of its issue suggests `none`, which leaves
     # that issue open with the merge comment and reads it `open` again for
     # the next resolve sweep. An item with no suggestion closes as
     # completed. The
-    # pull request's `Closes #N` lines link it on GitHub; if sync imports
-    # GitHub's own close first, `deliver` skips an issue that is already
-    # closed, so the race is harmless. Repeating it changes nothing, which
+    # pull request's `Closes #N` lines close it on GitHub, where the merge
+    # happens; sync only notes that close here (task 172), so it never
+    # races `deliver`. Repeating it changes nothing, which
     # is what makes a retry safe. The items `collect` released are resolved
     # already and `--all` leaves them alone.
     #

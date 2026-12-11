@@ -17,11 +17,11 @@ import (
 	"time"
 )
 
-// The durable listings (task 130.5): ListIssuesSince and ListIssueComments.
+// The durable listing (task 130.5): ListIssuesSince.
 //
-// They differ from List in what they are for. List answers a picker — one
-// page, newest first, through `gh issue list` — and a poller that only needs
-// the recent window. These answer a sync that must not lose a row: they walk
+// It differs from List in what it is for. List answers a picker — one page,
+// newest first, through `gh issue list` — and a poller that only needs the
+// recent window. This answers a sync that must not lose a row: it walks
 // every page in ascending update order, keep the node id an issue is stored
 // under, and make a conditional request so an unchanged repository costs a
 // 304 rather than a page.
@@ -160,16 +160,6 @@ type IssueComment struct {
 	UpdatedAt   time.Time `json:"updated_at,omitzero"`
 }
 
-// CommentPage is one durable comment listing, with IssuePage's rules for
-// Unchanged, ETag, Truncated and ResumeSince.
-type CommentPage struct {
-	Comments    []IssueComment
-	Unchanged   bool
-	ETag        string
-	Truncated   bool
-	ResumeSince time.Time
-}
-
 type restComment struct {
 	ID       int64  `json:"id"`
 	NodeID   string `json:"node_id"`
@@ -183,49 +173,13 @@ type restComment struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// ListIssueComments walks repo's issue comments updated since since, oldest
-// update first, sharing ListIssuesSince's pagination, watermark,
-// single-page ETag and 304 rules, with DefaultPageCap pages.
-func (c *Client) ListIssueComments(ctx context.Context, repo Repo, since time.Time, etag string) (CommentPage, error) {
-	cred, err := c.credential(ctx)
-	if err != nil {
-		return CommentPage{}, err
-	}
-	ctx, cancel := context.WithTimeout(ctx, RemoteTimeout)
-	defer cancel()
-	q := url.Values{}
-	q.Set("sort", "updated")
-	q.Set("direction", "asc")
-	q.Set("per_page", strconv.Itoa(listPageSize))
-	if !since.IsZero() {
-		q.Set("since", since.UTC().Truncate(time.Second).Format(time.RFC3339))
-	}
-	endpoint := fmt.Sprintf("repos/%s/%s/issues/comments?%s", url.PathEscape(repo.Owner), url.PathEscape(repo.Name), q.Encode())
-	walked, err := c.walk(ctx, cred, endpoint, etag, DefaultPageCap)
-	if err != nil {
-		c.logf("github issue comment list failed", "repo", repo.String(),
-			"via", cred.via, "reason", ReasonOf(err), "detail", err)
-		return CommentPage{}, err
-	}
-	page := CommentPage{Unchanged: walked.unchanged, ETag: walked.etag, Truncated: walked.truncated}
-	page.Comments, err = decodeComments(walked.bodies)
-	if err != nil {
-		return CommentPage{}, err
-	}
-	if n := len(page.Comments); n > 0 {
-		page.ResumeSince = page.Comments[n-1].UpdatedAt
-	}
-	return page, nil
-}
-
 // ListCommentsOfIssue reads issue number's whole thread, oldest first —
 // GitHub's only order on `issues/{n}/comments` — walking every page. It is
-// the one-off backfill of an issue a sync imports for the first time (task
-// 130 decision 24, 130.16): ListIssueComments is bounded by the sync's
-// watermark, so an issue whose comments predate it would otherwise import
-// with half a thread. It is unconditional and uncapped because it runs
-// once per issue, its answer is never revalidated, and stopping early would
-// leave exactly the hole the backfill exists to close. Every comment's
+// the thread an imported issue is copied with, and the one a re-pull reads
+// again (task 130 decision 24, 130.16, task 172 decisions 3 and 8). It is
+// unconditional and uncapped because it runs once per import or re-pull,
+// its answer is never revalidated, and stopping early would leave half a
+// thread. Every comment's
 // IssueNumber is number, whatever its issue_url says, so a transferred
 // issue's thread stays filed under the issue that was asked about.
 func (c *Client) ListCommentsOfIssue(ctx context.Context, repo Repo, number int) ([]IssueComment, error) {

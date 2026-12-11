@@ -6,10 +6,12 @@ title: Jira issue sync
 
 A vincent project can take its issues from one or more Jira Cloud projects
 instead of GitHub. Bound to a Jira site, the daemon imports those projects' open issues
-into vincent's own [issues](issues.md), keeps them in sync on a timer, and
-writes a person's close or reopen back to Jira as a workflow transition. From
-there a Jira issue is worked like any other: it has a lane, starts tasks, and
-can be handed off.
+into vincent's own [issues](issues.md) and keeps watching them on a timer.
+An imported issue is a snapshot that lives its own life in vincent: it has a
+lane, starts tasks, can be handed off, edited, closed and commented on — and
+**vincent never writes anything to Jira**. When the ticket changes in Jira,
+the issue gets an [upstream note](issues.md#imported-issues) instead, and
+you decide whether to take Jira's version in.
 
 vincent speaks to Jira Cloud's REST API itself; there is no CLI to install.
 Jira Data Center and Jira Server are not supported.
@@ -45,8 +47,7 @@ clearing a project's key and JQL removes it.
   fragment. `http://` is accepted only on `localhost`, a 127.0.0.0/8 address or
   `[::1]`.
 - **The projects** are one or more Jira project keys on the site, such as
-  `ENG`, up to 50. The site, the credential and the mapping are shared by
-  all of them.
+  `ENG`, up to 50. The site and the credential are shared by all of them.
 - **Each project's JQL** is optional: one line, no `ORDER BY`. It narrows
   that project's issues only and never replaces the project, so
   `--jira-project 'ENG:labels = backend'` imports only `ENG`'s issues
@@ -58,14 +59,18 @@ repository — see the [security model](../security-model.md#credentials) for
 why.
 
 Changing the provider, the site or the set of project keys is a **rebind**.
-The previous source's imported issues are kept, marked `missing`, and no
-longer written back, and the project's sync starts over. When only the keys
-change, the issues of the projects still bound stay live: adding a project
-imports it from scratch, and removing one marks only its issues `missing`.
-Changing only a JQL, the projects' order or the mapping is not a rebind.
-Binding back re-imports the kept issues and marks them live again. An issue
-moved in Jira from one bound project to another stays live under its new
-key.
+The previous source's imported issues are kept, marked `unbound` — no longer
+watched, and not re-pullable — and the project's sync starts over. When only
+the keys change, the issues of the projects still bound stay live: adding a
+project imports it from scratch, and removing one marks only its issues
+`unbound`. Changing only a JQL or the projects' order is not a rebind.
+Binding back marks the kept issues live again. An issue moved in Jira from
+one bound project to another stays live under its new key.
+
+The `--jira-mapping` flag and the API's `mapping` field configured how
+vincent wrote closes back to Jira. Nothing is written back any more, so both
+are **deprecated**: they are accepted and ignored with a warning, and will be
+removed in a later release.
 
 ## Credentials
 
@@ -115,126 +120,62 @@ and imports nothing.
 The first pass imports the project's open issues, narrowed by the binding's
 JQL. Each later pass, every
 [`jira.poll_interval`](../reference/configuration.md#jira) (5 minutes by
-default), reads what changed since the last one, closed issues included.
+default), reads what changed since the last one, closed issues included: a
+new issue is imported, and one vincent already has is only **compared**.
+If its status category, title, description or labels moved, the issue's
+[upstream note](issues.md#imported-issues) is raised; the issue itself is
+not changed.
 
 ![An issue imported from Jira in the TUI: MOB-7 with its labels, `source
-MOB-7`, its sync state, the description, the two public comments mirrored
-from Jira and marked `· jira` — a third, restricted to a role, is not among
-them — and the Source section with the Jira browse URL](../assets/tui-issue-jira.png)
+MOB-7`, the description, the two public comments copied from Jira and marked
+`· jira` — a third, restricted to a role, is not among them — and the Source
+section with the Jira browse URL](../assets/tui-issue-jira.png)
 
-- **Open or closed.** A Jira issue is closed in vincent if and only if its
+- **Open or closed.** A Jira issue counts as closed if and only if its
   status is in Jira's *Done* category. Every other status — *To Do*,
-  *In Progress*, *In Review*, any custom one — is open. The resolution never
-  decides openness, and Jira's in-progress statuses are not vincent lanes: an
-  issue's [lane](issues.md) comes from the vincent work on it, not from its
-  Jira status.
-- **Close reason.** A closed issue's reason comes from its resolution: one in
-  the duplicate set reads as `duplicate`, one in the not-planned set as
-  `not_planned`, anything else as `completed`. When the resolution is empty,
-  a Done status named *Cancelled* (or one in the not-planned set) reads as
-  `not_planned`. By default the duplicate set is `Duplicate` and the
-  not-planned set is `Won't do`, `Won't Fix`, `Cannot Reproduce`, `Incomplete`
-  and `Declined`, compared case-insensitively; the binding's
-  [mapping](#transition-overrides) can replace either.
-- **Kind** is seeded from the Jira issue type on the first import only, and
-  stays yours to change. **Priority** stays local and is never read from Jira.
-- **Labels** are mirrored; one longer than vincent's label limit is dropped.
+  *In Progress*, *In Review*, any custom one — is open. That decides the
+  state an issue is imported with, and what "closed upstream" means
+  afterwards; Jira's in-progress statuses are not vincent lanes: an issue's
+  [lane](issues.md) comes from the vincent work on it, not from its Jira
+  status.
+- **Jira's own words.** A close upstream is shown in Jira's terms, its
+  status and resolution — `closed upstream (Done · Won't Do)` — and never
+  mapped onto one of vincent's close reasons. When you close the issue here,
+  you pick the reason.
+- **Kind** is seeded from the Jira issue type on the import, and stays yours
+  to change. **Priority** stays local and is never read from Jira.
+- **Labels** are copied; one longer than vincent's label limit is dropped.
 - **Body and comments** are converted from Jira's rendered HTML to Markdown.
-  An imported issue's thread is Jira's: vincent mirrors it and refuses a
-  person's comment on it (`issue_mirrored`).
+  The thread is copied at import, and a [re-pull](issues.md#imported-issues)
+  appends what was added in Jira since. A copied comment is marked `· jira`
+  and read-only; you and your agents can add comments of your own, which stay
+  in vincent.
 
-## Transition overrides
+## Nothing is written to Jira
 
-Jira has no open/closed field, so writing a close or reopen means picking a
-workflow transition. vincent picks the one transition the issue offers *now*
-that lands exactly where the change asks, and fails rather than guessing.
-When your workflow needs a hint, give the binding a mapping:
-
-```json
-{
-  "overrides": { "close_not_planned": "Won't do", "reopen": "Back to To Do" },
-  "not_planned_resolutions": ["Won't Do", "Won't Fix"],
-  "duplicate_resolutions": ["Duplicate"]
-}
-```
-
-```sh
-vincent project edit 1 --jira-mapping mapping.json
-```
-
-`overrides` names the transition for `close_completed`, `close_not_planned`,
-`close_duplicate` and `reopen`; the two lists replace the resolution sets
-[above](#what-syncs-and-how). Unknown fields are refused. The
-[API reference](../reference/api.md#issue-source) lists the rules.
-
-## Write-back
-
-Only a person's change is written to Jira, plus the writes of a handoff you
-granted:
-
-- A person's **close or reopen** of a Jira issue, from the TUI, the CLI or the
-  API, is sent as one transition.
-- A [handoff](handoff.md) whose
-  [grant](handoff.md#grants-letting-a-handoff-write-to-github-or-jira) names
-  `issue.close` may close or reopen its items, and one that names
-  `issue.comment` may comment on them; a comment is posted as an Atlassian
-  Document Format comment.
-- Anything else an agent asks for — over MCP, or a `vincent` command run by a
-  step or a chat — is refused `forge_write_needs_human` and nothing is sent.
-
-A close as `duplicate` sets the Duplicate resolution and creates no issue
-link. Writes go through the same outbox as GitHub's: each is queued, retried
-and counted on the project's sync row (`writes N pending, N failed, N
-conflict`), and an issue's own `sync` field in `vincent issue show` carries
-its reason. A write that gives up keeps the local state and fails with one
-of:
-
-| Reason | What to do |
-|---|---|
-| `no_transition` | No transition the issue offers lands there — say, no direct path from *In Review* to Done, or none at all because the account lacks *Transition issues*. Make the change in Jira, grant the permission, or add an override |
-| `ambiguous_transition` | Several transitions qualify. Name one in the mapping's `overrides` |
-| `transition_needs_fields` | The matching transition's screen requires a field vincent does not set. Make the field optional on that screen, or make the change in Jira |
-| `no_write_scope` | Jira answered 403 to the write: the account may read the project but not change it. Grant it the permission, or use an account that has it |
-
-While `jira.enabled` is `false` or `jira.poll_interval` is `0`, writes are
-**not dropped**: they wait `pending` with `disabled`, and are sent once both
-are back on.
-
-### Close reasons on a default company-managed workflow
-
-A company-managed project's default Done transition still carries the
-simplified workflow's `system:update-field` post-function, which sets the
-resolution to *Done* after the transition has run — even when its screen
-offers *Won't Do* or *Duplicate* and vincent chose one. Jira accepts the
-transition, so the write succeeds, and the issue lands as Done. Jira's API
-does not show post-functions, so vincent cannot see this coming.
-
-Jira wins the reason: the next import changes the issue's close reason to
-`completed`, and nothing is written again. It does not happen silently. The
-issue's `sync` field reads `conflict` with reason `resolution_overridden`
-until its next write, the project's sync row counts it as a conflict, and the
-import's `issue.updated` event carries `reason_from` and `reason_to`. Only
-the first import after the write is read that way: once an import has read
-the write back, someone changing the resolution in Jira later is an ordinary
-edit there, adopted without the flag. To keep
-`not_planned` and `duplicate` closes, remove the post-function from the Done
-transition, or name a transition without it in the mapping's
-[`overrides`](#transition-overrides).
+vincent's Jira traffic is reads only. Closing, reopening, editing or
+commenting on a Jira-imported issue — by you, by an agent, by a
+[handoff](handoff.md) — changes vincent's copy and nothing else, so the
+account behind `JIRA_API_TOKEN` needs only to **browse** the bound projects.
+Move the ticket in Jira yourself when the work is done; pull-request
+prefills still carry the issue key, so Jira's development panel can link
+the work.
 
 ## Moved and missing issues
 
-An issue moved to another Jira project is marked `moved`, and its key and
-browse URL are updated to the new ones. An issue a pass can no longer read —
-deleted, no longer visible to the account, archived, or outside the binding's
-JQL — is marked `missing`. vincent **never deletes** a Jira-imported issue:
-the issue, its tasks and its thread stay, and it is marked live again if it
-reappears.
+An issue moved to another Jira project is followed: its key and browse URL
+are updated to the new ones, and nothing else is said. An issue vincent can
+no longer read — deleted, no longer visible to the account, archived, or
+outside the binding's JQL — is simply left as it is. vincent **never
+deletes** a Jira-imported issue: the issue, its tasks and its thread stay. A
+[re-pull](issues.md#imported-issues) of an issue Jira no longer shows fails
+with `upstream_unreadable`.
 
 ## Restricted comments
 
-A Jira comment restricted to a group or role is **never newly mirrored**. A
-comment mirrored while it was public, and restricted in Jira afterwards,
-stays mirrored with the body it had.
+A Jira comment restricted to a group or role is **never copied**, at import
+or by a re-pull. A comment copied while it was public, and restricted in
+Jira afterwards, keeps the body it had.
 
 ## Jira issues in workflows and triggers
 
@@ -253,20 +194,20 @@ GitHub-only. See [Writing workflows](workflows.md) for `.Issue`.
 
 An [`issues` trigger](triggers.md#issues-watch-the-projects-issues) fires on
 Jira-imported issues like any other, as `by: sync`. A Jira `labeled` or
-`unlabeled` is **untrusted** — anyone who may edit a Jira issue may label it
-— so a trigger on one must name `allowed_actors`. An `issues` trigger sees
-`opened`, `closed`, `reopened`, `labeled`, `unlabeled`, `lane_changed` and
-`handoff_changed`, never a move between two open Jira statuses. Every one of
-those events by `sync` is untrusted — `opened`, `closed` and `reopened` for
-every tracker — so an `issues` trigger that can match one must name
+Jira-imported issues like any other. The sync itself produces only two of
+its actions: `opened`, when an issue is imported, and `upstream_changed`,
+when an issue is closed, reopened or edited in Jira (opt in by naming it in
+`on`). `closed`, `reopened`, `labeled` and `unlabeled` are changes made in
+vincent; a move between two open Jira statuses is never an event. Both sync
+events are untrusted, so an `issues` trigger that can match one must name
 `allowed_actors`, which for a Jira issue are reporter display names (see
 [Trust](triggers.md#issues-watch-the-projects-issues)).
 
 Do not narrow the binding's JQL to a status to start work when an issue
-reaches *Ready for Dev*. An issue the binding's JQL stops matching is marked
-`missing` (see [Moved and missing issues](#moved-and-missing-issues)), so the
-moment someone moves it on to *In Progress* its Jira close is no longer read
-and a close in vincent is no longer written back. Keep the binding's JQL on
+reaches *Ready for Dev*. vincent stops watching an issue the binding's JQL
+stops matching (see [Moved and missing issues](#moved-and-missing-issues)),
+so the moment someone moves it on to *In Progress* its Jira close no longer
+raises a note and it can no longer be re-pulled. Keep the binding's JQL on
 something an issue keeps while it is worked on, such as a label, and start
 Ready-for-Dev work with a
 [poll-script trigger](triggers.md#a-jira-status-starts-work-unattended). A
@@ -278,11 +219,11 @@ beyond what the binding narrows to. There is no `type: jira`.
 - `jira.enabled: false` in `config.yaml` makes no Jira call at all.
 - `jira.poll_interval: 0` stops the sync pass.
 - `vincent project edit ID --issue-source none` (or `derive`) unbinds one
-  project; its Jira issues are kept and marked `missing`.
+  project; its Jira issues are kept and marked `unbound`.
 
-Either switch holds write-back too, without dropping a queued write.
+Either switch also refuses a re-pull, with `source_unavailable`.
 
 ## Troubleshooting
 
-Every sync and write-back reason, and what to do about it, is in
+Every sync and re-pull reason, and what to do about it, is in
 [Troubleshooting → Jira](troubleshooting.md#jira).

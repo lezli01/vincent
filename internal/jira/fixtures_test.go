@@ -310,7 +310,7 @@ func TestCaptureIssueRendered(t *testing.T) {
 	if !strings.HasPrefix(is.RenderedFields.Description, "<h1>") {
 		t.Errorf("rendered %q", is.RenderedFields.Description)
 	}
-	if st, _, _ := jiramap.FromJira(f.Fields, jiramap.Config{}); st != issuestate.Open {
+	if st := jiramap.FromJira(f.Fields); st != issuestate.Open {
 		t.Errorf("FromJira = %v", st)
 	}
 	reqs, _ := site.requests()
@@ -343,15 +343,14 @@ func TestDocShapeIssueEmbedsJiramapFields(t *testing.T) {
 		t.Errorf("components %v assignee %v", f.Components, f.Assignee)
 	}
 	// The embedded Fields is what jiramap consumes, unconverted.
-	if st, _, _ := jiramap.FromJira(f.Fields, jiramap.Config{}); st != issuestate.Open {
+	if st := jiramap.FromJira(f.Fields); st != issuestate.Open {
 		t.Errorf("FromJira = %v", st)
 	}
 }
 
 // TestCaptureDoneIssuesMapClosed: a Done issue carries resolution Done on
 // both project types. The team-managed one (VTM-2) contradicts #896's
-// "team-managed projects have no resolution" finding (142.3); the
-// null-resolution fallback stays covered by jiramap's own unit tests.
+// "team-managed projects have no resolution" finding (142.3).
 func TestCaptureDoneIssuesMapClosed(t *testing.T) {
 	for _, tc := range []struct{ capture, key, projectID string }{
 		{"issue_done_company_managed", "VCA-5", "10001"},
@@ -370,9 +369,8 @@ func TestCaptureDoneIssuesMapClosed(t *testing.T) {
 			if f.Resolution == nil || f.Resolution.Name != "Done" {
 				t.Errorf("resolution %+v", f.Resolution)
 			}
-			st, reason, _ := jiramap.FromJira(f.Fields, jiramap.Config{})
-			if st != issuestate.Closed || reason != issuestate.Completed {
-				t.Errorf("FromJira = %v %q", st, reason)
+			if st, text := jiramap.FromJira(f.Fields), jiramap.StatusText(f.Fields); st != issuestate.Closed || text != "Done · Done" {
+				t.Errorf("FromJira = %v, StatusText = %q", st, text)
 			}
 		})
 	}
@@ -534,89 +532,6 @@ func TestCaptureMetadata(t *testing.T) {
 		if p, err := c.Project(ctx, key); err != nil || p != want {
 			t.Errorf("project %s: %+v %v", key, p, err)
 		}
-	}
-}
-
-// TestCaptureTransitions: with no transition screen every transition's
-// fields is empty; with one, Done lists resolution.
-func TestCaptureTransitions(t *testing.T) {
-	for _, tc := range []struct {
-		capture    string
-		resolution bool
-	}{
-		{"transitions_company_managed_from_backlog", false},
-		{"transitions_company_managed_from_done", false},
-		{"transitions_company_managed_from_backlog_with_screen", true},
-		{"transitions_company_managed_from_done_with_screen", true},
-		{"transitions_team_managed_from_todo", false},
-		{"transitions_team_managed_from_done", false},
-	} {
-		t.Run(tc.capture, func(t *testing.T) {
-			site := newReplaySite(t, byPath(map[string]string{"GET " + pathTransitions("10004"): tc.capture}))
-			ts, err := site.client.Transitions(context.Background(), "10004")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(ts) != 4 {
-				t.Fatalf("%d transitions", len(ts))
-			}
-			for _, tr := range ts {
-				done := tr.To.StatusCategory.Key == jiramap.CategoryDone
-				if done != (tr.ID == "41" && tr.Name == "Done") {
-					t.Errorf("transition %s %q to %q", tr.ID, tr.Name, tr.To.StatusCategory.Key)
-				}
-				_, hasRes := tr.Fields["resolution"]
-				if hasRes != (done && tc.resolution) {
-					t.Errorf("transition %s %q fields %v", tr.ID, tr.Name, tr.Fields)
-				}
-				if !done && len(tr.Fields) != 0 {
-					t.Errorf("transition %s %q fields %v", tr.ID, tr.Name, tr.Fields)
-				}
-			}
-			if reqs, _ := site.requests(); reqs[0].URL.Query().Get("expand") != expandTransFields {
-				t.Errorf("query %v", reqs[0].URL.Query())
-			}
-		})
-	}
-}
-
-func TestCaptureTransitionPost(t *testing.T) {
-	for _, tc := range []struct {
-		capture, resolution, text string
-	}{
-		{"transition_post_204", "", ""},
-		{"transition_post_204_screen_without_resolution", "", ""},
-		{"transition_post_204_screen_with_resolution", "Won't Do", ""},
-		// A validator's refusal: its message, empty errors.
-		{"transition_post_400_missing_required_field", "", "A due date is required to finish this issue."},
-		// A resolution with no screen to set it on: the errors map, flattened.
-		{"transition_post_400_resolution_not_on_screen", "Done", "resolution: Field 'resolution' cannot be set. It is not on the appropriate screen, or unknown."},
-	} {
-		t.Run(tc.capture, func(t *testing.T) {
-			site := newReplaySite(t, byPath(map[string]string{"POST " + pathTransitions("10004"): tc.capture}))
-			err := site.client.DoTransition(context.Background(), "10004", "41", tc.resolution)
-			if tc.text == "" {
-				if err != nil {
-					t.Fatalf("err %v", err)
-				}
-				return
-			}
-			var e *Error
-			if ReasonOf(err) != ReasonBadRequest || !errors.As(err, &e) || e.Status != http.StatusBadRequest {
-				t.Fatalf("err %v", err)
-			}
-			if e.Err == nil || e.Err.Error() != tc.text {
-				t.Errorf("text %v, want %q", e.Err, tc.text)
-			}
-		})
-	}
-}
-
-func TestCaptureAddComment(t *testing.T) {
-	site := newReplaySite(t, byPath(map[string]string{"POST " + pathComments("10005"): "comment_post_201"}))
-	id, err := site.client.AddComment(context.Background(), "10005", json.RawMessage(`{"type":"doc","version":1,"content":[]}`))
-	if err != nil || id != "10000" {
-		t.Errorf("AddComment = %q, %v", id, err)
 	}
 }
 

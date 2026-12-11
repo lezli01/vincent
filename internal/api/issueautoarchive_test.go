@@ -156,7 +156,8 @@ func TestClosingAnIssueArchivesItsSettledTasks(t *testing.T) {
 	}
 	h.waitArchived(t, late.ID)
 
-	// A sync close: issue.updated with to=closed.
+	// An upstream close changes nothing here (task 172 decision 2), so it
+	// archives nothing; the local close of the imported issue does.
 	remote, _, err := h.store.UpsertRemoteIssue(ctx, store.RemoteIssue{
 		ProjectID: h.projectID, Provider: "github", RemoteKey: "o/r#9", Repo: "o/r", Number: 9,
 		Title: "imported", Author: "someone", State: issuestate.Open,
@@ -168,10 +169,17 @@ func TestClosingAnIssueArchivesItsSettledTasks(t *testing.T) {
 	h.waitForState(t, synced.ID, "done")
 	if _, _, err := h.store.UpsertRemoteIssue(ctx, store.RemoteIssue{
 		ProjectID: h.projectID, Provider: "github", RemoteKey: "o/r#9", Repo: "o/r", Number: 9,
-		Title: "imported", Author: "someone", State: issuestate.Closed, CloseReason: issuestate.Completed,
+		Title: "imported", Author: "someone", State: issuestate.Closed, Status: "completed",
 	}, issuestate.Sync); err != nil {
-		t.Fatalf("sync close: %v", err)
+		t.Fatalf("upstream close: %v", err)
 	}
+	if got, _ := h.store.GetIssue(ctx, remote.ID); got.State != issuestate.Open {
+		t.Fatalf("an upstream close closed the issue")
+	}
+	if got, _ := h.store.GetTask(ctx, synced.ID); got.State == store.TaskArchived {
+		t.Fatal("an upstream close archived a task")
+	}
+	h.closeIssue(t, remote.ID)
 	h.waitArchived(t, synced.ID)
 }
 

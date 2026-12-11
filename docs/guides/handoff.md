@@ -117,13 +117,13 @@ the handoff's own steps, or by you:
 |---|---|---|
 | `vincent handoff deliver` | `delivered` | Closed with `--close` — the delivery's suggested reason, else `completed`. `--close none`, or a delivery that suggested `none` (`vincent task deliver --close-reason none`, for work that covers only part of the issue), leaves it open: it moves back to the `open` lane, kept out of later handoffs until new work replaces the delivery |
 | `vincent handoff return` | `returned` | The claim is dropped and its readiness withdrawn, so it waits in `in_progress`. `--follow-up` queues a prompt on the issue's main task; with `--side`, as a new side task merged back into the main branch |
-| `vincent handoff wait` | `waiting` | Parked on something outside the handoff. It keeps its claim after the task settles, and closing the issue — by anyone, a GitHub import included — records it delivered |
+| `vincent handoff wait` | `waiting` | Parked on something outside the handoff. It keeps its claim after the task settles, and closing the issue in vincent — by anyone — records it delivered. A close on the issue's tracker does not: it raises the issue's [upstream note](issues.md#imported-issues), and the item waits until someone closes the issue here |
 | `vincent handoff release` | `released` | The claim is dropped with no verdict; the issue stays eligible for a later handoff |
 
 Each verb takes the handoff, then one issue id, several, or `--all` (every
 unresolved item; waiting ones are left alone). `--note` is kept on the item,
-and `--comment-file` posts a comment on each issue before anything else is
-written to it:
+and `--comment-file` adds a comment to each issue before anything else is
+written to it — in vincent, never on the issue's tracker:
 
 ```sh
 vincent handoff deliver 3 12 14 --close completed
@@ -178,19 +178,17 @@ issues: #13 delivered, #14 waiting and #15 still
 unresolved](../assets/tui-handoff-task.png)
 
 <a id="grants-letting-a-handoff-write-to-github"></a>
+<a id="grants-letting-a-handoff-write-to-github-or-jira"></a>
 
-## Grants: letting a handoff write to GitHub or Jira
+## Grants: letting a handoff write to GitHub
 
-A workflow step that writes to GitHub or Jira through vincent — `vincent github pr
-create`, `merge`, `close`, `reopen`, `comment` or `rerun`, or a close, a reopen or a
-comment on an imported issue — is refused `409 forge_write_needs_human`.
-Nothing is sent. A **grant** is how you say yes in advance, for one handoff.
-It names capabilities from a closed list:
+A workflow step that writes to GitHub through vincent — `vincent github pr
+create`, `merge`, `close`, `reopen`, `comment` or `rerun` — is refused
+`409 forge_write_needs_human`. Nothing is sent. A **grant** is how you say
+yes in advance, for one handoff. It names capabilities from a closed list:
 
 | Capability | Lets the handoff's task |
 |---|---|
-| `issue.comment` | Comment on its imported issues, in the issue's tracker |
-| `issue.close` | Close or reopen its imported issues, in the issue's tracker |
 | `pull.create` | Push an item's branch and open its pull request |
 | `pull.comment` | Comment on its pull requests |
 | `pull.merge` | Merge its pull requests |
@@ -199,18 +197,22 @@ It names capabilities from a closed list:
 
 A granted write is admitted only from the handoff's **own task**, and only on
 the handoff's own items and pull requests. It is made as `handoff`, not as
-you, and queued like any other write vincent makes: the `issue.*`
-capabilities write to the issue's tracker, GitHub or
-[Jira](jira.md#write-back), and the `pull.*` and `checks.rerun` ones to
-GitHub. Every other
-step — another task, a fan-out lane — is still refused.
+you. Every other step — another task, a fan-out lane — is still refused.
+
+Closing, reopening and commenting on an issue need no grant: they change
+vincent's issue only, and nothing is written to its GitHub or Jira tracker
+(see [Imported issues](issues.md#imported-issues)). The former capabilities
+`issue.close` and `issue.comment` are **deprecated**: a handoff or trigger
+that still names one is accepted, the capability is dropped, and a warning
+is logged. They will be refused in a later release, so take them out of your
+`--grant` lists and trigger files.
 
 **Only a person gives a grant.** An agent may start a handoff, but one that
 asks for a grant is refused `grant_needs_human`. A person consents in one of
 three places:
 
 - **On the command line**, with `vincent handoff start --grant
-  pull.create,issue.close` — your own command.
+  pull.create,pull.merge` — your own command.
 - **In the TUI form**, by ticking capabilities — they all start off — and
   submitting with `ctrl+s`. The keypress is the consent.
 - **On a trigger**, by arming it: a trigger's
@@ -244,9 +246,10 @@ replayed in order with `git rebase --onto` — verifies them together, opens one
 pull request, merges it pinned to the verified commit, and only then runs
 `vincent handoff deliver --all` — with no `--close`, so each issue closes with
 the reason its own delivery suggested, and one whose delivery suggested `none`
-stays open. Its
+stays open — in vincent; a GitHub issue is closed there by the merged pull
+request's `Closes #N`, a Jira ticket by you. Its
 [trigger](../examples/triggers/merge-train.yaml) runs at 02:00 on weekdays and grants
-`pull.create`, `pull.merge` and `issue.close`. A conflict fails the step and
+`pull.create` and `pull.merge`. A conflict fails the step and
 leaves it to a person; the items release when the task settles, so nothing is
 lost.
 
@@ -258,18 +261,22 @@ is the merge train with a review and a repair loop, started by
 ### Comment and close
 
 [`comment-and-close`](../../examples/comment-and-close.yaml) is for work that
-ends in words. It takes the `reply` deliveries, posts each one's body on its
-issue with `vincent handoff deliver --comment-file`, and closes it — without a
-single agent session. Anything that is not a reply is released with a note.
-Its [trigger](../examples/triggers/comment-and-close.yaml) grants
-`issue.comment` and `issue.close`.
+ends in words. It takes the `reply` deliveries, adds each one's body to its
+issue as a comment with `vincent handoff deliver --comment-file`, and closes
+it — without a single agent session. Anything that is not a reply is
+released with a note. Both stay in vincent: the reply is not posted to the
+issue's GitHub or Jira tracker, so relay it there yourself when the reporter
+should see it. Its [trigger](../examples/triggers/comment-and-close.yaml)
+needs no grant.
 
 ### A pull request per issue
 
 [`pr-per-issue`](../../examples/pr-per-issue.yaml) opens one pull request per
 item, for the item's own delivering task, then marks each item `wait`. Review
 and merge stay yours: when the pull request merges, GitHub's `Closes #N`
-closes the issue, sync imports that, and the close records the item
+closes the GitHub issue, and the next sync raises the vincent issue's
+[upstream note](issues.md#imported-issues) — it does not close it. Close the
+issue in vincent (or run `vincent handoff deliver`) to record the item
 delivered. It is one command step over `$VINCENT_HANDOFF_FILE`, not a
 fan-out, because the grant admits only the handoff's own task and a lane is a
 task of its own. Its [trigger](../examples/triggers/pr-per-issue.yaml) fires on
@@ -307,7 +314,8 @@ step delivers `kind: reply` with them as the body,
 vincent task deliver --kind reply --title "Two questions before this can be fixed" --body-file questions.md
 ```
 
-and a handoff granted `issue.comment` posts them and parks the issue:
+and the handoff adds them to the issue as a comment — in vincent only, so
+relay them to the reporter on the tracker — and parks the issue:
 
 ```sh
 vincent handoff wait "$h" "$issue" --comment-file questions.md --note "asked the reporter"
@@ -315,12 +323,14 @@ vincent handoff wait "$h" "$issue" --comment-file questions.md --note "asked the
 
 **Nothing wakes the item when the reporter answers.** A trigger cannot fire on
 an issue comment today — the `issues` source's events are `opened`, `closed`,
-`reopened`, `labeled`, `unlabeled`, `lane_changed` and `handoff_changed`. Once
+`reopened`, `labeled`, `unlabeled`, `lane_changed`, `handoff_changed` and
+`upstream_changed`, and a new comment on the tracker is not an upstream
+change (a [re-pull](issues.md#imported-issues) copies it in). Once
 the answer is in, a person sends the issue back to its workshop:
 
 ```sh
 vincent handoff return 3 15 --follow-up "The reporter answered; read the thread and fix it"
 ```
 
-If the reporter closes the issue instead, the close records the item
-delivered.
+If the reporter closes the issue on its tracker instead, the issue's
+upstream note says so; close it in vincent to record the item delivered.

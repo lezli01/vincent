@@ -95,7 +95,8 @@ func TestHandoffCreateExplicitIDs(t *testing.T) {
 		"grant": []string{"pull.merge", "issue.comment"}, "paused": true,
 	})
 	got := decodeHandoff(t, resp, body, http.StatusCreated)
-	if got.State != "live" || got.CreatedBy != "human" || !slices.Equal(got.Grant, []string{"issue.comment", "pull.merge"}) {
+	// issue.comment is retired: accepted and dropped (task 172 decision 16).
+	if got.State != "live" || got.CreatedBy != "human" || !slices.Equal(got.Grant, []string{"pull.merge"}) {
 		t.Errorf("handoff = %+v", got)
 	}
 	if !slices.Equal(itemIDs(got), []int64{a.ID, b.ID}) || got.Items[0].Delivery == nil || got.Items[0].DeliveryTaskID == nil {
@@ -230,7 +231,7 @@ func TestHandoffCreateRefusals(t *testing.T) {
 func TestHandoffCreateAgentCallers(t *testing.T) {
 	h := newActionHarness(t)
 	a := handOffIssue(t, h, store.NewIssue{Title: "a"})
-	req := map[string]any{"project_id": h.projectID, "workflow": handoffWorkflowName, "issue_ids": []int64{a.ID}, "grant": []string{"issue.close"}}
+	req := map[string]any{"project_id": h.projectID, "workflow": handoffWorkflowName, "issue_ids": []int64{a.ID}, "grant": []string{"pull.merge"}}
 	resp, body := h.postMarked(t, "/v1/handoffs", req, headerTaskMarker, "42")
 	wantReason(t, "marked", resp, body, reasonGrantNeedsHuman)
 	resp, body = h.postMarked(t, "/v1/handoffs", req, headerChatMarker, "7")

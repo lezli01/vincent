@@ -20,7 +20,6 @@ import (
 	"github.com/lezli01/vincent/internal/issueprovider"
 	"github.com/lezli01/vincent/internal/issuestate"
 	"github.com/lezli01/vincent/internal/jira"
-	"github.com/lezli01/vincent/internal/jira/jiramap"
 	"github.com/lezli01/vincent/internal/store"
 )
 
@@ -291,15 +290,14 @@ func TestJiraIssueMapping(t *testing.T) {
 		byKey[is.Remote.RemoteKey] = is
 	}
 	for _, tc := range []struct {
-		id, key, body    string
-		number, comments int
-		state            issuestate.State
-		reason           issuestate.Reason
-		labels           []string
+		id, key, body, status string
+		number, comments      int
+		state                 issuestate.State
+		labels                []string
 	}{
 		{id: "10004", key: "VCA-1", number: 1, body: "# Rich fixture heading", state: issuestate.Open, labels: []string{"batch-0", "fixture"}},
 		{id: "10005", key: "VCA-2", number: 2, body: "Seeded fixture issue number 2.", comments: 3, state: issuestate.Open, labels: []string{"batch-0", "fixture"}},
-		{id: "10008", key: "VCA-5", number: 5, body: "Seeded fixture issue number 5.", state: issuestate.Closed, reason: issuestate.Completed, labels: []string{"batch-0", "fixture"}},
+		{id: "10008", key: "VCA-5", number: 5, body: "Seeded fixture issue number 5.", state: issuestate.Closed, status: "Done · Done", labels: []string{"batch-0", "fixture"}},
 		{id: "10108", key: "VCA-105", number: 105, body: "Seeded fixture issue number 105.", state: issuestate.Open, labels: []string{"batch-2", "fixture"}},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
@@ -318,8 +316,8 @@ func TestJiraIssueMapping(t *testing.T) {
 			if got := strings.TrimSpace(r.Body); !strings.HasPrefix(got, tc.body) {
 				t.Errorf("body = %q, want it to open %q", got, tc.body)
 			}
-			if r.Kind != "task" || r.State != tc.state || r.CloseReason != tc.reason || !slices.Equal(r.Labels, tc.labels) {
-				t.Errorf("kind %q state %s reason %q labels %v", r.Kind, r.State, r.CloseReason, r.Labels)
+			if r.Kind != "task" || r.State != tc.state || r.Status != tc.status || !slices.Equal(r.Labels, tc.labels) {
+				t.Errorf("kind %q state %s status %q labels %v", r.Kind, r.State, r.Status, r.Labels)
 			}
 			if r.Author != "Fixture User" || r.Title == "" || r.RemoteUpdatedAt == nil {
 				t.Errorf("author %q title %q updated %v", r.Author, r.Title, r.RemoteUpdatedAt)
@@ -329,10 +327,6 @@ func TestJiraIssueMapping(t *testing.T) {
 			}
 			if store.RemotePayloadKey(r.RemoteJSON) != tc.key {
 				t.Errorf("remote_json key = %q", store.RemotePayloadKey(r.RemoteJSON))
-			}
-			want := store.IssueStateValue{State: string(tc.state), Reason: string(tc.reason)}
-			if is.StateValue != want {
-				t.Errorf("state value = %+v, want %+v", is.StateValue, want)
 			}
 		})
 	}
@@ -359,7 +353,7 @@ func TestJiraAssigneeStaysInRemoteJSON(t *testing.T) {
 	if doc.Fields.Assignee == nil {
 		t.Fatal("the documented-shape issue lost its assignee")
 	}
-	is := mapJiraIssue(&doc, "https://example.atlassian.net/browse/"+doc.Key, nil, jiramap.Config{})
+	is := mapJiraIssue(&doc, "https://example.atlassian.net/browse/"+doc.Key, nil)
 	var rec map[string]any
 	if err := json.Unmarshal([]byte(is.Remote.RemoteJSON), &rec); err != nil {
 		t.Fatal(err)
@@ -480,7 +474,7 @@ func TestJiraMoved(t *testing.T) {
 	}
 	// Still at the binding and closed there.
 	is, err = src.GetIssue(context.Background(), b, store.IssueRemote{RemoteKey: "10008"})
-	if err != nil || is.Remote.State != issuestate.Closed || is.Remote.CloseReason != issuestate.Completed {
+	if err != nil || is.Remote.State != issuestate.Closed || is.Remote.Status != "Done · Done" {
 		t.Errorf("VCA-5 = %+v, %v", is.Remote, err)
 	}
 }

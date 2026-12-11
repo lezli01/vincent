@@ -75,23 +75,3 @@ type LinkType struct {
 	Inward  string `json:"inward,omitempty"`
 	Outward string `json:"outward,omitempty"`
 }
-
-// Transition is one transition available on an issue now, with its screen's
-// fields when requested with expand=transitions.fields.
-type Transition struct {
-	ID        string               `json:"id"`
-	Name      string               `json:"name"`
-	To        Status               `json:"to"`
-	HasScreen bool                 `json:"hasScreen"`
-	Fields    map[string]FieldMeta `json:"fields,omitempty"`
-}
-
-// FieldMeta describes one field on a transition's screen.
-type FieldMeta struct {
-	Required        bool    `json:"required"`
-	HasDefaultValue bool    `json:"hasDefaultValue"`
-	AllowedValues   []Named `json:"allowedValues,omitempty"`
-}
-
-// resolutionField is the screen field a transition sets the resolution by.
-const resolutionField = "resolution"

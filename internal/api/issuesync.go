@@ -82,12 +82,6 @@ type issueSyncStatusBody struct {
 	// ImportComplete is whether the first full import has finished.
 	ImportComplete   bool       `json:"import_complete"`
 	RateLimitedUntil *time.Time `json:"rate_limited_until,omitempty"`
-	// WritesPending, WritesFailed and WritesConflict count the project's
-	// imported issues whose newest state write-back is waiting, gave up,
-	// or found the remote changed first (task 130.10).
-	WritesPending  int `json:"writes_pending"`
-	WritesFailed   int `json:"writes_failed"`
-	WritesConflict int `json:"writes_conflict"`
 }
 
 // renderIssueSync folds the live config over a project's stored sync row,
@@ -171,11 +165,6 @@ func (s *Server) issueSyncStatus(ctx context.Context, project *store.Project) (i
 	}
 	res := s.issueResolution(ctx, project)
 	out := renderIssueSync(s.deps.Config(), res, st)
-	counts, err := s.deps.Store.CountIssueWrites(ctx, project.ID)
-	if err != nil {
-		return issueSyncStatusBody{}, err
-	}
-	out.WritesPending, out.WritesFailed, out.WritesConflict = counts.Pending, counts.Failed, counts.Conflict
 	if project.IssueSource.Provider == store.IssueProviderJira {
 		out.Site = project.IssueSource.JiraSite
 	}
@@ -304,10 +293,6 @@ func (s *Server) fillIssueSync(ctx context.Context, rep *doctor.Report) {
 		// A stored row carries its provider, and a row is folded by it
 		// alone; the resolution only matters to a project with no row.
 		body := renderIssueSync(cfg, issuesource.Resolution{Provider: st.Provider}, st)
-		counts, err := s.deps.Store.CountIssueWrites(ctx, st.ProjectID)
-		if err != nil {
-			s.deps.Logger.Warn("doctor: count issue writes", "project", st.ProjectID, "error", err)
-		}
 		row := doctor.ProjectIssueSync{
 			ProjectID:      st.ProjectID,
 			Project:        name,
@@ -315,9 +300,6 @@ func (s *Server) fillIssueSync(ctx context.Context, rep *doctor.Report) {
 			Reason:         body.Reason,
 			LastSyncedAt:   body.LastSyncedAt,
 			ImportComplete: body.ImportComplete,
-			WritesPending:  counts.Pending,
-			WritesFailed:   counts.Failed,
-			WritesConflict: counts.Conflict,
 		}
 		if st.Provider == store.IssueProviderJira {
 			rep.Jira.Sync = append(rep.Jira.Sync, row)

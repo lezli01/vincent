@@ -2,7 +2,6 @@ package apiclient
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
@@ -64,17 +63,16 @@ type ProjectIssueSource struct {
 	Jira      *ProjectIssueSourceJira `json:"jira"`
 }
 
-// ProjectIssueSourceJira is the Jira half of a binding. Mapping is a jiramap
-// override object, nil for the defaults. No field holds a credential: it
+// ProjectIssueSourceJira is the Jira half of a binding. No field holds a
+// credential: it
 // comes from the variables jira.user_env and jira.token_env name (default
 // JIRA_USER and JIRA_API_TOKEN) in the daemon's environment.
 //
 // Projects are the Jira projects on Site the binding syncs (task 146), at
 // least one, each with its own optional JQL.
 type ProjectIssueSourceJira struct {
-	Site     string          `json:"site"`
-	Projects []JiraProject   `json:"projects"`
-	Mapping  json.RawMessage `json:"mapping"`
+	Site     string        `json:"site"`
+	Projects []JiraProject `json:"projects"`
 }
 
 // JiraProject is one Jira project of a binding: its key, and the JQL that

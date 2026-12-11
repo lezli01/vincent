@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Task 130.17 gate (§5.6, §13.2, §13.4): prove via curl alone that vincent's
-# issues work end to end — local CRUD, a task from an issue, the GitHub
-# import, state write-back through the durable outbox, the MCP guard on a
-# forge write, and the discussion thread.
+# Task 130.17 gate (§5.6, §13.2, §13.4), as task 172 amends it: prove via
+# curl alone that vincent's issues work end to end — local CRUD, a task from
+# an issue, the GitHub import, and an imported issue living its own life:
+# nothing is ever written back to GitHub, a change there is only noted, and
+# a re-pull is how its content comes in again.
 #
 #    1. local CRUD: an idempotent create (replay, and a reused key refused),
 #       the list filters, a stale-version PATCH refused with the current
@@ -13,22 +14,21 @@
 #       over it, the task's link, ?issue_id= and the issue's task rollup
 #    3. the import: open issues only (no closed history, no pull request),
 #       and an idle tick asking with If-None-Match and moving nothing
-#    4. an issue closed on GitHub closes here, with no write back
-#    5. an issue closed here is written to GitHub exactly once
-#    6. a close made while GitHub is unreachable survives a forced stop and
-#       drains after the restart (crash-first)
+#    4. an issue closed on GitHub stays open here: its upstream note, the
+#       attention badge, one issue.upstream_changed, and a dismiss
+#    5. an issue closed here is never written to GitHub
+#    6. an edit on GitHub is noted and a re-pull takes it: the title back
+#       from GitHub, its comment appended beside the local one, the state
+#       kept, the note cleared; a local issue has nothing to re-pull
 #    7. `github.enabled: false`: local issues work and no `gh` call is made
-#    8. a read-only token: the write fails no_write_scope and the local
-#       state is kept
-#    9. a conflict: GitHub changed the state first, and GitHub's value wins
-#   10. moved and gone: a transferred issue is marked, a deleted one is
-#       deleted here too
-#   11. the MCP guard: an agent may not close an imported issue, and may
-#       close a local one
-#   12. the thread (task 130.16): a comment on GitHub is mirrored onto the
-#       imported issue with one issue.comment_added; a local comment on a
-#       local issue carries the daemon's author; a local comment on the
-#       imported issue is refused issue_mirrored; nothing is posted to GitHub
+#    8. moved and gone: the sweep asks after both and changes nothing; a
+#       re-pull of the deleted one says upstream_unreadable
+#    9. an agent closes and comments on an imported issue over MCP, and
+#       nothing reaches GitHub
+#   10. the thread: a GitHub comment comes in with the import as one
+#       issue.comment_added; a later one waits for a re-pull; a local
+#       comment is taken on a local and on an imported issue; nothing is
+#       posted to GitHub
 #
 # There is no `github_issue: N` shorthand scenario: #676 made it conditional
 # on task 130.11 (#670), which removed `github_issue` from task create
@@ -198,7 +198,6 @@ create_issue() { # create_issue PROJECT_ID TITLE [BODY] -> id
 }
 
 issue_field() { api GET "/issues/$1" | jq -r "$2"; }
-sync_of() { issue_field "$1" '"\(.sync.state)/\(.sync.reason // "")"'; }
 field_is() { [[ "$(issue_field "$1" "$2")" == "$3" ]]; } # field_is ID FILTER WANT
 
 # wait_for SECS WHAT COMMAND... polls COMMAND every GATE_POLL for SECS seconds.
@@ -291,7 +290,6 @@ patches_for() { # patches_for N -> how many PATCHes the fake was asked for on #N
 
 imported() { api GET "/issues?project_id=$1&source=github"; }
 imported_count_is() { [[ "$(imported "$1" | jq length)" == "$2" ]]; }
-issue_is_gone() { local out; out="$(api_raw GET "/issues/$1")"; [[ "$(status_of "$out")" == "404" ]]; }
 issue_by_number() { # issue_by_number PROJECT_ID N -> the vincent issue id
   imported "$1" | jq -r --argjson n "$2" '.[] | select(.source.number == $n) | .id'
 }
@@ -496,8 +494,8 @@ if run_scenario 3; then
   rows="$(imported "$pid")"
   numbers="$(jq -r '[.[].source.number] | sort | join(" ")' <<<"$rows")"
   [[ "$numbers" == "1 2 3 4" ]] || fail "imported #$numbers, want #1–#4 (no closed #5, no pull request #6)"
-  bad="$(jq -r '[.[] | select(.state != "open" or .source.provider != "github" or .sync.state != "synced")] | length' <<<"$rows")"
-  [[ "$bad" == "0" ]] || fail "$bad imported issues are not open, github and synced: $rows"
+  bad="$(jq -r '[.[] | select(.state != "open" or .source.provider != "github" or .source.note != null)] | length' <<<"$rows")"
+  [[ "$bad" == "0" ]] || fail "$bad imported issues are not open, github and un-noted: $rows"
 
   # The idle tick: once a listing carries If-None-Match, the repository is
   # being asked the same question, and the next one moving no row is the 304.
@@ -518,7 +516,7 @@ fi
 
 # ---------------------------------------------------------------- scenario 4
 if run_scenario 4; then
-  echo "== scenario 4: closed on GitHub"
+  echo "== scenario 4: closed on GitHub stays open here, with a note"
   scenario_dirs s4
   seed_corpus
   write_config true 1s
@@ -528,15 +526,30 @@ if run_scenario 4; then
 
   : > "$GH_ARGV"
   corpus_edit 1 '.state = "closed" | .state_reason = "not_planned" | .closed_at = $now | .updated_at = $now'
-  wait_for 30 "#1 to close here" field_is "$one" '"\(.state)/\(.close_reason)"' closed/not_planned
+  wait_for 30 "#1's upstream note" field_is "$one" '.source.note.state // ""' closed
+  field_is "$one" '"\(.state)/\(.attention)/\(.source.remote_state)/\(.source.note.status)"' open/true/closed/not_planned \
+    || fail "#1 after a close on GitHub: $(issue_field "$one" '{state, attention, source}')"
   [[ "$(patches_for 1)" == "0" ]] || fail "a close read from GitHub was written back: $(gh_calls)"
+
+  # One issue.upstream_changed, by sync, carrying states and no text.
+  raw="$(curl -sS --max-time 3 -N -H "Authorization: Bearer $TOKEN" \
+    -H "Last-Event-ID: 1" "$BASE/events?types=issue.upstream_changed" 2>/dev/null || true)"
+  frames="$(tr -d '\r' <<<"$raw" | sed -n 's/^data: //p' | jq -sc .)"
+  got="$(jq -c '[.[].payload | [.id, .by, .upstream_state, .state_changed, has("title")]]' <<<"$frames")"
+  [[ "$got" == "[[$one,\"sync\",\"closed\",true,false]]" ]] \
+    || fail "issue.upstream_changed frames are $got"
+
+  # Dismissing clears the note and changes nothing else.
+  api POST "/issues/$one/upstream/dismiss" '{}' > /dev/null
+  field_is "$one" '"\(.state)/\(.attention)/\(.source.note)"' open/false/null \
+    || fail "#1 after dismiss: $(issue_field "$one" '{state, attention, source}')"
 
   daemon_down
 fi
 
 # ---------------------------------------------------------------- scenario 5
 if run_scenario 5; then
-  echo "== scenario 5: closed through the API, written to GitHub once"
+  echo "== scenario 5: closed through the API, nothing written to GitHub"
   scenario_dirs s5
   seed_corpus
   write_config true 1s
@@ -546,18 +559,22 @@ if run_scenario 5; then
 
   : > "$GH_ARGV"
   api POST "/issues/$two/close" '{"reason": "completed"}' > /dev/null
-  wait_for 30 "#2's write-back" corpus_is 2 closed/completed
-  wait_for 30 "#2 to say synced" field_is "$two" .sync.state synced
-  # A few more ticks: the write is not repeated.
-  sleep 3
-  [[ "$(patches_for 2)" == "1" ]] || fail "#2 was PATCHed $(patches_for 2) times, want 1: $(gh_calls)"
+  field_is "$two" '"\(.state)/\(.close_reason)"' closed/completed \
+    || fail "#2 did not close here: $(issue_field "$two" '"\(.state)/\(.close_reason)"')"
+  api POST "/issues/$two/reopen" > /dev/null
+  api POST "/issues/$two/close" '{"reason": "not_planned"}' > /dev/null
+  # Several ticks: the point is that no write ever comes.
+  sleep 4
+  [[ "$(patches_for 2)" == "0" ]] || fail "#2 was written to GitHub: $(gh_calls)"
+  corpus_is 2 open/ || fail "#2 on GitHub is $(corpus_state 2), want it untouched"
+  field_is "$two" '.source.note' null || fail "a local close raised a note: $(issue_field "$two" .source)"
 
   daemon_down
 fi
 
 # ---------------------------------------------------------------- scenario 6
 if run_scenario 6; then
-  echo "== scenario 6: an offline close drains across a forced stop"
+  echo "== scenario 6: an edit on GitHub is noted, and a re-pull takes it"
   scenario_dirs s6
   seed_corpus
   write_config true 1s
@@ -565,18 +582,32 @@ if run_scenario 6; then
   pid="$(import_github s6/repo)"
   three="$(issue_by_number "$pid" 3)"
 
-  echo unreachable > "$SCENARIO_FILE"
-  api POST "/issues/$three/close" '{"reason": "completed"}' > /dev/null
-  wait_for 30 "#3 to say pending" field_is "$three" .sync.state pending
-  corpus_is 3 open/ || fail "#3 changed on GitHub while it was unreachable: $(corpus_state 3)"
+  # Edited locally first: an imported issue's title is vincent's own.
+  v="$(issue_field "$three" .version)"
+  api PATCH "/issues/$three" "$(jq -cn --argjson v "$v" '{version: $v, title: "Mine", labels: ["local"]}')" > /dev/null
+  api POST "/issues/$three/comments" '{"body": "A local note"}' > /dev/null
 
-  # A forced stop is the crash: the write is a row, not a goroutine.
-  daemon_down
-  : > "$SCENARIO_FILE"
-  daemon_up
-  # The retry waits out the outbox's backoff (30 s after the failed try).
-  wait_for 120 "#3 to say synced after the restart" field_is "$three" .sync.state synced
-  corpus_is 3 closed/completed || fail "#3 on GitHub is $(corpus_state 3), want closed/completed"
+  : > "$GH_ARGV"
+  corpus_add_comment 3 4000003 "Said on GitHub"
+  corpus_edit 3 '.title = "Renamed on GitHub" | .updated_at = $now'
+  wait_for 30 "#3's upstream note" field_is "$three" '.source.note.changed // false' true
+  field_is "$three" .title Mine || fail "an upstream edit overwrote the local title: $(issue_field "$three" .title)"
+  field_is "$three" '.attention' true || fail "a raised note set no attention badge"
+
+  got="$(api POST "/issues/$three/refresh" '{}')"
+  [[ "$(jq -r '"\(.title)/\(.state)/\(.source.note)/\(.labels | join(","))"' <<<"$got")" == "Renamed on GitHub/open/null/" ]] \
+    || fail "after the re-pull: $(jq -c '{title, state, labels, source}' <<<"$got")"
+  thread="$(api GET "/issues/$three/comments" | jq -c '[.comments[] | [.body, .remote]] | sort')"
+  [[ "$thread" == '[["A local note",false],["Said on GitHub",true]]' ]] \
+    || fail "#3's thread after the re-pull is $thread"
+  calls="$(gh_calls)"
+  writes="$(grep -cE -- "-X (PATCH|POST)" <<<"$calls" || true)"
+  [[ "$writes" == "0" ]] || fail "a re-pull wrote to GitHub: $calls"
+
+  # A local issue has nothing to re-pull from.
+  lpid="$(local_project s6/local)"
+  mine="$(create_issue "$lpid" "A local issue")"
+  expect_conflict "$(api_raw POST "/issues/$mine/refresh" '{}')" .error.details.reason issue_not_imported
 
   daemon_down
 fi
@@ -606,64 +637,16 @@ fi
 
 # ---------------------------------------------------------------- scenario 8
 if run_scenario 8; then
-  echo "== scenario 8: a read-only token keeps the local state"
+  echo "== scenario 8: moved and gone say nothing until a re-pull asks"
+  # The sweep that asks after an issue the open listing lost runs once a
+  # day, and first on the tick the initial import completes — which, for a
+  # corpus the gate seeds whole, is the tick that imported the issues to be
+  # lost. So this repository is larger than one import pass (500 open
+  # issues a tick): the first pass imports the 500 oldest, #7 and #8 among
+  # them, and stops short; the gate moves and deletes the two; a second pass
+  # is the one that completes the import and sweeps. A poll interval of an
+  # hour keeps the timer out of it: both passes are "sync now" requests.
   scenario_dirs s8
-  seed_corpus
-  write_config true 1s
-  daemon_up
-  pid="$(import_github s8/repo)"
-  two="$(issue_by_number "$pid" 2)"
-
-  api POST "/issues/$two/close" '{"reason": "completed"}' > /dev/null
-  wait_for 30 "#2's close to sync" field_is "$two" .sync.state synced
-
-  echo read-only > "$SCENARIO_FILE"
-  api POST "/issues/$two/reopen" > /dev/null
-  wait_for 30 "#2's reopen to fail" field_is "$two" '"\(.sync.state)/\(.sync.reason)"' failed/no_write_scope
-  field_is "$two" .state open || fail "a refused write undid the local reopen: $(issue_field "$two" .state)"
-  corpus_is 2 closed/completed || fail "#2 on GitHub is $(corpus_state 2), want closed/completed"
-
-  daemon_down
-fi
-
-# ---------------------------------------------------------------- scenario 9
-if run_scenario 9; then
-  echo "== scenario 9: a conflict, which GitHub wins"
-  scenario_dirs s9
-  seed_corpus
-  write_config true 1s
-  daemon_up
-  pid="$(import_github s9/repo)"
-  four="$(issue_by_number "$pid" 4)"
-
-  : > "$GH_ARGV"
-  echo unreachable > "$SCENARIO_FILE"
-  api POST "/issues/$four/close" '{"reason": "completed"}' > /dev/null
-  wait_for 30 "#4 to say pending" field_is "$four" .sync.state pending
-  # Someone else closes it on GitHub, for a different reason, meanwhile.
-  corpus_edit 4 '.state = "closed" | .state_reason = "not_planned" | .closed_at = $now | .updated_at = $now'
-  : > "$SCENARIO_FILE"
-  wait_for 120 "#4 to say conflict" field_is "$four" .sync.state conflict
-  field_is "$four" '"\(.state)/\(.close_reason)"' closed/not_planned \
-    || fail "#4 did not adopt GitHub's value: $(issue_field "$four" '"\(.state)/\(.close_reason)"')"
-  [[ "$(patches_for 4)" == "0" ]] || fail "a conflicted write was sent anyway: $(gh_calls)"
-  corpus_is 4 closed/not_planned || fail "#4 on GitHub is $(corpus_state 4), want closed/not_planned"
-
-  daemon_down
-fi
-
-# --------------------------------------------------------------- scenario 10
-if run_scenario 10; then
-  echo "== scenario 10: moved is marked, gone is deleted"
-  # The sweep that finds a transferred or deleted issue runs once a day, and
-  # first on the tick the initial import completes — which, for a corpus the
-  # gate seeds whole, is the tick that imported the issues to be marked. So
-  # this repository is larger than one import pass (500 open issues a tick):
-  # the first pass imports the 500 oldest, #7 and #8 among them, and stops
-  # short; the gate marks the two; a second pass is the one that completes
-  # the import and sweeps. A poll interval of an hour keeps the timer out of
-  # it: both passes are "sync now" requests.
-  scenario_dirs s10
   jq -n --arg r "$REPO_SLUG" '[range(1; 521) as $n | {
     id: (3000000 + $n), node_id: "I_gate_\($n)", number: $n,
     title: "Gate issue \($n)", body: "", state: "open", state_reason: null, closed_at: null,
@@ -675,7 +658,7 @@ if run_scenario 10; then
     html_url: "https://github.com/\($r)/issues/\($n)"}]' > "$CORPUS"
   write_config true 1h
   daemon_up
-  pid="$(github_project s10/repo)"
+  pid="$(github_project s8/repo)"
   # The daemon's first tick ran before the project existed.
   api POST "/projects/$pid/issues/sync" > /dev/null
   wait_for 60 "the first import pass" imported_count_is "$pid" 500
@@ -685,70 +668,75 @@ if run_scenario 10; then
 
   corpus_edit 7 '._fake = {transferred_to: "gate/other#12"}'
   corpus_edit 8 '._fake = {deleted: true}'
+  : > "$GH_ARGV"
   api POST "/projects/$pid/issues/sync" > /dev/null
-  wait_for 60 "#7 to be marked moved" field_is "$seven" .source.status moved
-  wait_for 30 "#8 to be deleted" issue_is_gone "$eight"
-  [[ "$(sync_of "$seven")" == "failed/moved" ]] || fail "#7's sync is $(sync_of "$seven"), want failed/moved"
-  imported_count_is "$pid" 519 || fail "the import lists $(imported "$pid" | jq length) issues, want 519"
-  listed="$(imported "$pid" | jq -r --argjson a "$seven" '[.[] | select(.id == $a)] | length')"
-  [[ "$listed" == "1" ]] || fail "a moved issue left GET /v1/issues"
+  import_complete() { [[ "$(api GET "/projects/$pid/issues/sync" | jq -r .import_complete)" == "true" ]]; }
+  wait_for 60 "the import to complete" import_complete
+  # The sweep asked after both, and changed nothing (task 172 decision 7).
+  asked() { local calls; calls="$(gh_calls)"; grep -qE "repos/$REPO_SLUG/issues/$1( |\$)" <<<"$calls"; }
+  wait_for 30 "the sweep to ask after #7" asked 7
+  wait_for 30 "the sweep to ask after #8" asked 8
+  for id in "$seven" "$eight"; do
+    field_is "$id" '"\(.state)/\(.source.status // "")/\(.source.note)"' open//null \
+      || fail "issue $id after the sweep: $(issue_field "$id" '{state, source}')"
+  done
+  imported_count_is "$pid" 520 || fail "the import lists $(imported "$pid" | jq length) issues, want 520"
+
+  # A re-pull is what asks, and it says why it cannot.
+  expect_conflict "$(api_raw POST "/issues/$eight/refresh" '{}')" .error.details.reason upstream_unreadable
+  field_is "$eight" .title "Gate issue 8" || fail "a refused re-pull changed #8"
 
   daemon_down
 fi
 
-# --------------------------------------------------------------- scenario 11
-if run_scenario 11; then
-  echo "== scenario 11: the MCP guard on a forge write"
-  scenario_dirs s11
+# ---------------------------------------------------------------- scenario 9
+if run_scenario 9; then
+  echo "== scenario 9: an agent closes an imported issue, locally"
+  scenario_dirs s9
   seed_corpus
   write_config true 1s
   daemon_up
-  pid="$(import_github s11/repo)"
-  lpid="$(local_project s11/local)"
+  pid="$(import_github s9/repo)"
   one="$(issue_by_number "$pid" 1)"
-  mine="$(create_issue "$lpid" "A local issue")"
 
   : > "$GH_ARGV"
   mcp_init
   res="$(mcp_call issue_close "$(jq -cn --argjson i "$one" '{id: $i, body: {reason: "completed"}}')")"
-  [[ "$(jq -r .isError <<<"$res")" == "true" ]] || fail "an agent closed an imported issue: $res"
-  text="$(jq -r '.content[0].text' <<<"$res")"
-  [[ "$(jq -r .error.code <<<"$text")" == "invalid_state" ]] || fail "the refusal is not invalid_state: $text"
-  [[ "$(jq -r .error.details.reason <<<"$text")" == "forge_write_needs_human" ]] \
-    || fail "the refusal is not forge_write_needs_human: $text"
-  field_is "$one" .state open || fail "the refused close closed #1 anyway"
-  # A tick or two: no write follows a refusal.
+  [[ "$(jq -r .isError <<<"$res")" != "true" ]] || fail "an agent may not close an imported issue: $res"
+  field_is "$one" .state closed || fail "the agent's close of #1 did not take"
+  res="$(mcp_call issue_comment "$(jq -cn --argjson i "$one" '{id: $i, body: {body: "Done here"}}')")"
+  [[ "$(jq -r .isError <<<"$res")" != "true" ]] || fail "an agent may not comment on an imported issue: $res"
+  # A tick or two: nothing reaches GitHub.
   sleep 3
-  [[ "$(patches_for 1)" == "0" ]] || fail "a refused agent close reached GitHub: $(gh_calls)"
-
-  res="$(mcp_call issue_close "$(jq -cn --argjson i "$mine" '{id: $i, body: {reason: "completed"}}')")"
-  [[ "$(jq -r .isError <<<"$res")" != "true" ]] || fail "an agent may not close a local issue: $res"
-  field_is "$mine" .state closed || fail "the agent's close of local issue $mine did not take"
+  calls="$(gh_calls)"
+  writes="$(grep -cE -- "-X (PATCH|POST)" <<<"$calls" || true)"
+  [[ "$writes" == "0" ]] || fail "an agent's write reached GitHub: $calls"
+  corpus_is 1 open/ || fail "#1 on GitHub is $(corpus_state 1), want it untouched"
 
   daemon_down
 fi
 
-# --------------------------------------------------------------- scenario 12
-if run_scenario 12; then
-  echo "== scenario 12: the discussion thread"
-  scenario_dirs s12
+# --------------------------------------------------------------- scenario 10
+if run_scenario 10; then
+  echo "== scenario 10: the discussion thread"
+  scenario_dirs s10
   seed_corpus
+  # Said on GitHub before the import: the thread comes in with the issue.
+  corpus_add_comment 1 4000001 "Seen on GitHub"
   write_config true 1s
   daemon_up
-  pid="$(import_github s12/repo)"
+  pid="$(import_github s10/repo)"
   one="$(issue_by_number "$pid" 1)"
-  lpid="$(local_project s12/local)"
+  lpid="$(local_project s10/local)"
   mine="$(create_issue "$lpid" "A local issue")"
 
   thread() { api GET "/issues/$1/comments"; }
   thread_length_is() { [[ "$(thread "$1" | jq '.comments | length')" == "$2" ]]; }
 
-  # A comment made on GitHub reaches the imported issue on a tick.
-  corpus_add_comment 1 4000001 "Seen on GitHub"
-  wait_for 30 "the comment on #1 to be mirrored" thread_length_is "$one" 1
+  wait_for 30 "#1's thread to be copied" thread_length_is "$one" 1
   got="$(thread "$one" | jq -c '.comments[0] | [.author, .body, .remote, .remote_key]')"
   [[ "$got" == '["hubot","Seen on GitHub",true,"4000001"]' ]] \
-    || fail "the mirrored comment is $got"
+    || fail "the copied comment is $got"
   cid="$(thread "$one" | jq -r '.comments[0].id')"
 
   # Exactly one issue.comment_added, by sync, naming the comment and
@@ -763,20 +751,25 @@ if run_scenario 12; then
   [[ "$got" == "[$one,$cid,\"sync\",false]" ]] \
     || fail "issue.comment_added says $got, want [$one,$cid,\"sync\",false]"
 
-  # A local comment on a local issue: its author is the daemon's, by the
-  # rule an issue create follows — and an issue created over HTTP shows it.
+  # A later comment on GitHub is not copied: the thread is a snapshot,
+  # refreshed only by a re-pull (task 172 decisions 3, 10).
+  corpus_add_comment 1 4000002 "Said later"
+  corpus_edit 1 '.updated_at = $now'
+  sleep 4
+  thread_length_is "$one" 1 || fail "a later GitHub comment reached #1's thread: $(thread "$one")"
+
+  # A local comment, on a local issue and on the imported one: its author
+  # is the daemon's, by the rule an issue create follows.
   author="$(issue_field "$mine" .author)"
   [[ -n "$author" ]] || fail "local issue $mine has no author"
-  out="$(api_raw POST "/issues/$mine/comments" '{"body": "A local note"}')"
-  [[ "$(status_of "$out")" == "201" ]] || fail "a local comment -> HTTP $(status_of "$out"): $(body_of "$out")"
+  for id in "$mine" "$one"; do
+    out="$(api_raw POST "/issues/$id/comments" '{"body": "A local note"}')"
+    [[ "$(status_of "$out")" == "201" ]] || fail "a local comment on $id -> HTTP $(status_of "$out"): $(body_of "$out")"
+  done
   got="$(thread "$mine" | jq -c '[.comments[] | [.author, .body, .remote]]')"
   want="$(jq -cn --arg a "$author" '[[$a, "A local note", false]]')"
   [[ "$got" == "$want" ]] || fail "local issue $mine's thread is $got, want $want"
-
-  # A local comment on the imported issue is refused before any I/O.
-  out="$(api_raw POST "/issues/$one/comments" '{"body": "Not here"}')"
-  expect_conflict "$out" .error.details.reason issue_mirrored
-  thread_length_is "$one" 1 || fail "a refused comment reached #1's thread: $(thread "$one")"
+  thread_length_is "$one" 2 || fail "#1's thread is $(thread "$one")"
 
   # Nothing was ever posted to GitHub.
   calls="$(gh_calls)"

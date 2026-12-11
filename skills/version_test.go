@@ -23,8 +23,8 @@ import (
 // there is no way to satisfy this test by editing one of the two. When it
 // fails, bump `metadata.version` and paste the hash the failure prints.
 var publishedTrees = map[string]string{
-	"vincent-triggers":  "c27f6036580481bcb017ac1cef64b2221010f123686e71606fdd6f58049c1791",
-	"vincent-workflows": "5ab0ddc0c77112721300b9695097e99292a68f549bec187e90c9ce27f9baf93c",
+	"vincent-triggers":  "5bcacf1dd5ab2a712bb539027b7c1a9637f170bba228cf0271aea65448c1eb50",
+	"vincent-workflows": "36dfe1b70f2aa3756af894cded2cc198704a226fd323eda45aeb937e22eea812",
 }
 
 func TestPublishedSkillsAreVersioned(t *testing.T) {

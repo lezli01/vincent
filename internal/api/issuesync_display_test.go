@@ -49,14 +49,13 @@ func TestIssueSyncStatusRendersSource(t *testing.T) {
 	}
 }
 
-// A GitHub project's status is v0.12.0's, key for key, plus the two
-// display fields — row-less (the origin fallback) and with a stored row.
+// A GitHub project's status is v0.12.0's, key for key, less the outbox
+// counts (task 172 decision 7) and plus the two display fields — row-less (the origin fallback) and with a stored row.
 func TestIssueSyncStatusGitHubCompat(t *testing.T) {
 	h := newProjectHarness(t)
 	id := h.createID(t, map[string]any{"path": repoWithOrigin(t, "https://github.com/o/r.git")})
 	v012 := []string{
 		"enabled", "provider", "repo", "ok", "reason", "import_complete",
-		"writes_pending", "writes_failed", "writes_conflict",
 	}
 	check := func(label string, extra ...string) {
 		t.Helper()

@@ -100,9 +100,8 @@ func TestLocate(t *testing.T) {
 	}
 }
 
-// TestIssueOfMapsGitHub: the mapping the importer and the outbox shared
-// before the seam — closed reasons, the compared state value, the kept
-// remote JSON — now lives here.
+// TestIssueOfMapsGitHub: the mapping the importer and the re-pull share —
+// the state, the tracker's words for a close, the kept remote JSON.
 func TestIssueOfMapsGitHub(t *testing.T) {
 	updated := time.Date(2026, 9, 1, 1, 0, 0, 0, time.FixedZone("x", 3600))
 	is := issueOf(&github.Issue{
@@ -112,11 +111,8 @@ func TestIssueOfMapsGitHub(t *testing.T) {
 	if is.Remote.Provider != ProviderGitHub || is.Remote.RemoteKey != "I_1" || is.Remote.Number != 1 {
 		t.Errorf("remote: %+v", is.Remote)
 	}
-	if !is.Closed() || is.Remote.CloseReason != issuestate.Completed {
-		t.Errorf("a closed row reading reopened closes completed: %+v", is.Remote)
-	}
-	if want := (store.IssueStateValue{State: "closed", Reason: "completed"}); is.StateValue != want {
-		t.Errorf("state value = %+v, want %+v", is.StateValue, want)
+	if !is.Closed() || is.Remote.State != issuestate.Closed || is.Remote.Status != "reopened" {
+		t.Errorf("closed: %+v", is.Remote)
 	}
 	if !is.UpdatedAt().Equal(updated) || is.UpdatedAt().Location() != time.UTC || is.Comments != 3 {
 		t.Errorf("updated %v, comments %d", is.UpdatedAt(), is.Comments)
@@ -125,7 +121,7 @@ func TestIssueOfMapsGitHub(t *testing.T) {
 		t.Errorf("remote json = %s", is.Remote.RemoteJSON)
 	}
 	open := issueOf(&github.Issue{NodeID: "I_2", State: github.StateOpen, StateReason: "reopened"})
-	if open.Closed() || open.StateValue != (store.IssueStateValue{State: "open"}) || open.UpdatedAt() != (time.Time{}) {
+	if open.Closed() || open.Remote.Status != "" || open.UpdatedAt() != (time.Time{}) {
 		t.Errorf("open: %+v", open)
 	}
 }

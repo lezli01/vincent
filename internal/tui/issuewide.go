@@ -117,8 +117,8 @@ func (v *issueView) issueDetailsPane(w, h int) []string {
 			body = append(body, factLines(f[0], f[1], inner)...)
 		}
 	}
-	if iss.Sync != nil {
-		body = append(body, factLines("sync", issueSyncFact(iss.Sync), inner)...)
+	if note := upstreamNoteText(iss); note != "" {
+		body = append(body, factLines("upstream", note, inner)...)
 	}
 	// The pane does not scroll: a cut says how much is missing rather than
 	// passing for the whole list.

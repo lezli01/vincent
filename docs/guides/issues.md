@@ -42,7 +42,9 @@ task of the issue is still running. A newer finished task decides afresh.
 
 Beside the lane, **attention** — the `!` badge — means one of the issue's root
 tasks is waiting on you: `awaiting_input`, `awaiting_gate` or `blocked` — or
-a chat on the issue is `awaiting_input`. A `paused` task carries none. Attention can show on any lane, `done` included.
+a chat on the issue is `awaiting_input` — or an imported issue's tracker
+changed it since you last looked (its [upstream note](#imported-issues)). A
+`paused` task carries none. Attention can show on any lane, `done` included.
 
 The TUI's issues screen stacks the four lanes as foldable sections and hides
 `done` until `s` shows it. Each card's task cell is worded for its lane — an
@@ -231,6 +233,53 @@ issue, one opened on any of its tasks, and one handed off into one. `tab` or
 `]` switches to it from the description, and `enter` on a row opens the task
 or the chat. See [Issues](tui.md#issues) in the TUI guide.
 
+## Imported issues
+
+An issue imported from [GitHub](../features.md#start-from-an-issue) or
+[Jira](jira.md) is a **snapshot**: the import copies its title, description,
+labels, state and comment thread, and from then on it is vincent's own
+issue. You and your agents edit, label, close, reopen and comment on it
+exactly as on an issue filed in vincent, and **nothing is ever written back
+to the tracker** — closing it here leaves the GitHub issue or Jira ticket
+open, and a comment here is never posted there. The issue keeps its source
+reference and link, so you can always go and look.
+
+The other direction is a note, not a change. The sync keeps watching each
+imported issue, and when its tracker closes it, reopens it, or edits its
+title, description or labels, vincent records what it saw and raises the
+issue's **upstream note** — the issue itself stays as it is. The note sets
+the issue's `!` [attention](#lanes) badge, shows as the `upstream` line on
+the issue's page (`closed upstream (Done · Won't Do)`, `reopened upstream`,
+`changed upstream`), appears as `source.note` in the API, and fires the
+`upstream_changed` action of an [`issues` trigger](triggers.md#issues-watch-the-projects-issues).
+A GitHub close shows its reason (`not_planned`); a Jira one its status and
+resolution.
+
+Three things clear the note:
+
+- **Dismiss it** — you have seen it and the issue stays as it is: `u` on the
+  issue in the TUI, `vincent issue dismiss <id>`, or
+  `POST /v1/issues/{id}/upstream/dismiss`.
+- **Re-pull** — take the tracker's version in: `P` in the TUI (it asks
+  first), `vincent issue refresh <id>` (asks on a terminal; pass `--yes`
+  from a script), or `POST /v1/issues/{id}/refresh`. The title, description
+  and labels are replaced with the tracker's, comments added there since the
+  import are appended (ones already copied are updated), and your own
+  comments and the issue's state are left alone. A tracker close is
+  therefore never copied: close the issue here if you agree.
+- **Close or reopen the issue here** — that is your answer to it.
+
+The next change upstream raises the note again. An agent may do any of the
+three; a re-pull reads the tracker and writes only to vincent.
+
+A re-pull is refused, and changes nothing, when the issue was never imported
+or a rebind left it unbound (`issue_not_imported`), when the provider is
+switched off or has no client (`source_unavailable`), when the tracker no
+longer lets vincent read the issue — deleted, hidden or moved out of reach
+(`upstream_unreadable`) — or when the read fails (`upstream_failed`, with
+the reason). An issue that moved on its tracker to a place vincent can still
+read is followed silently; one that disappeared is simply left as it is.
+
 ## Follow-ups, chats, deleting and archiving
 
 **A predecessor is history.** Once a finished main task has handed the
@@ -256,8 +305,7 @@ was deleted.
 
 ## Closing an issue archives its tasks
 
-When an issue closes — from vincent, by a delivery, or on its tracker and
-synced in — the daemon archives the issue's finished tasks once nothing on
+When an issue closes — from vincent or by a delivery — the daemon archives the issue's finished tasks once nothing on
 the issue is still working: side tasks and merge-backs first, the main tasks
 last, so no merge-back loses the branch it lands on. If a side task or merge-back cannot be archived, the main tasks
 wait with it. It waits for every task of the issue to finish and for any chat
@@ -272,7 +320,10 @@ for a later event on the issue. Chats are never archived, and a closed chat on t
 name the issue's worktree directory afterwards; nothing reclaims it yet.
 [`vincent doctor`](../reference/cli.md#vincent-doctor)'s Issue archive group
 lists every such task with the reasons holding it, and any such directory.
-Reopen the issue before it happens and nothing is archived.
+Reopen the issue before it happens and nothing is archived. A close on an
+imported issue's tracker closes nothing here: it raises the issue's
+[upstream note](#imported-issues), and the archive follows only when you
+close the issue in vincent.
 
 ### What auto-archive never touches
 

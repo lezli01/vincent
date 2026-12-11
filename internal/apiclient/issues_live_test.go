@@ -118,7 +118,7 @@ func TestIssuesOverTheWire(t *testing.T) {
 		t.Errorf("get after delete = %v", err)
 	}
 
-	// A mirrored edit is its own typed refusal.
+	// An imported issue's body is vincent's own to edit (task 172).
 	imported, _, err := st.UpsertRemoteIssue(ctx, store.RemoteIssue{
 		ProjectID: pid, Provider: "github", RemoteKey: "I_1", Repo: "o/r", Number: 3, Title: "gh", State: issuestate.Open,
 	}, issuestate.Sync)
@@ -126,9 +126,8 @@ func TestIssuesOverTheWire(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := "mine"
-	_, err = c.PatchIssue(ctx, imported.ID, apiclient.IssuePatch{Version: imported.Version, Body: &body})
-	if reason, _, ok := apiclient.IssueConflict(err); !ok || reason != apiclient.IssueReasonMirrored {
-		t.Errorf("mirrored patch = %v", err)
+	if patched, err := c.PatchIssue(ctx, imported.ID, apiclient.IssuePatch{Version: imported.Version, Body: &body}); err != nil || patched.Body != "mine" {
+		t.Errorf("imported patch = %+v, %v", patched, err)
 	}
 	gh, err := c.GetIssue(ctx, imported.ID, "")
 	if err != nil || gh.Source == nil || gh.Source.Repo != "o/r" || gh.Source.Number != 3 {

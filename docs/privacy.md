@@ -143,9 +143,12 @@ off:
 | GitHub reconciler | For projects whose `origin` is on github.com only: reads that repository's open pull requests, and its issues when the project's [issue source](reference/cli.md#issue-source-flags) resolves to GitHub, through `gh` or `GITHUB_TOKEN`/`GH_TOKEN` | every 5 min | [`github.poll_interval: 0`](reference/configuration.md#github), or `github.enabled: false` for no GitHub call at all |
 | Jira issue sync | For projects bound to a Jira Cloud site only: reads the bound projects' issues and comments from that site, as the account in `JIRA_USER`/`JIRA_API_TOKEN` | every 5 min | [`jira.poll_interval: 0`](reference/configuration.md#jira), or `jira.enabled: false` for no Jira call at all (or rebind the project to `none`) |
 
-What the two issue imports read is mirrored into `vincent.db`. A Jira comment
-restricted to a group or role is never newly mirrored; one mirrored before it
-was restricted stays, with the body it had.
+What the two issue imports read is copied into `vincent.db`: an imported
+issue's title, body, labels, state and thread, and what the tracker showed at
+the last look, kept to tell what changed upstream. A re-pull you or an agent
+asks for reads one issue again. A Jira comment restricted to a group or role
+is never copied; one copied before it was restricted stays, with the body it
+had.
 
 Everything else happens only because you, a workflow you wrote or a trigger you
 armed asked for it:
@@ -159,11 +162,10 @@ armed asked for it:
   this project's GitHub releases only.
 - GitHub writes — pushing a branch, opening, merging or commenting on a pull
   request — which happen only when you ask for them.
-- Jira writes — a close or reopen sent as a workflow transition, a handoff's
-  comment — which happen only when a person closes or reopens an imported
-  issue or grants a handoff the write. `vincent doctor` asks each bound Jira
-  site one question (`myself`) when it probes, and `vincent jira status` checks
-  one binding when you run it.
+- Nothing is ever written to Jira, nor to a GitHub issue. A re-pull
+  (`vincent issue refresh`) reads one issue when someone asks for it.
+  `vincent doctor` asks each bound Jira site one question (`myself`) when it
+  probes, and `vincent jira status` checks one binding when you run it.
 - Event trigger sources you configure: poll commands, GitHub issue and pull
   request polls, and schedules.
 - [`notify.command`](reference/configuration.md#notify), a program of yours the

@@ -144,11 +144,12 @@ Decisions fixed during the design interview; the rest of this document elaborate
 | 33 | Event triggers | *Added 2026-09-13 (task 096; issues #356, #362, #365).* **A trigger is a robot pressing a key a human could have pressed.** A YAML file under `{config_dir}/triggers/` names a source (`command`, `github_issues`, `github_prs`, `http` or, since 2026-09-18, `schedule`), a `match:` prefilter and an §8.4 `if:` guard, an action and a dedupe key. Triggers are global scope only, never `.vincent/`, so that anyone who can merge to a repository cannot start agents on a maintainer's machine. An action **replays an existing route** in-process, the way row 28's MCP does: `create_task` is `POST /v1/tasks`, and the reactions `follow_up`, `retry` and `cancel` are the §6 action routes against the task whose `branch_name` the event names. §13.1's bounds, the validation, the FSM's 409 and `Idempotency-Key` therefore hold by construction, and from the step path down a triggered task is indistinguishable from a hand-created one (`.Event` is never snapshotted, §8.4). Where a route lacked an affordance a trigger needed, the route grew it for every client: `paused` on create, follow-up and retry, and `restricted` and `max_task_cost_usd` on create. **It inverts §16's premise that a human pressed the key**, so its defaults differ from every other default in the product. Triggers are off twice, by `triggers.enabled` and by each file's own `enabled:`. `on_fire: propose` holds every task a trigger creates or re-queues in `paused` for a human, agent steps are clamped `restricted`, untrusted GitHub events are refused without an author allowlist, and each trigger has a rate limit. Runtime state lives in SQLite: a cursor per trigger, and a delivery ledger kept 30 days. The first poll after arming seeds and fires nothing, so neither a cold start nor re-arming floods. *Amended 2026-09-18 (task 121, issue #480):* the source list takes a fifth member, `schedule` — a hand-written five-field cron expression or an `every:` interval, evaluated against the wall clock on a one-second tick, with its last handled occurrence in `trigger_cursors.cursor`. It is the same robot pressing the same key: everything downstream of the source is reused, arming anchors the clock and fires nothing, and an overdue schedule fires once however many occurrences it missed. *Amended 2026-09-18 (task 122, issue #483):* a trigger also says what to do when **its own previous work is still running**. `overrun:` — `parallel` (the default and today's behaviour), `skip`, `cancel_previous`, `queue_coalesce`, `queue_serial` — is consulted as the pipeline's last step against the group `concurrency_key:` names, and "in flight" is §6's `!Settled`, so an unreviewed `on_fire: propose` proposal holds its group. The two queue modes hold events in a durable table so a restart loses none, and a disarm discards that backlog the way it drops the cursor. `cancel_previous` is the one mode that destroys work nobody asked to lose, and is `dangerous` to a client for that reason. *Amended 2026-10-03 (task 130.15, issue #674):* a sixth source, `issues`, reads vincent's own durable `issue.*` events instead of diffing a GitHub listing, so it works on every project and sees an imported issue's change as `by: sync`. It is a mapper, not a state diff: the store writes the delta (labels added and removed, the state moved) into each event inside the transaction that makes the change, and the trigger's only state is the id of the last event it handled. Arming seeds that cursor at the newest event and fires nothing, a restart resumes from it, and nothing past the catch-up cap is dropped. `human` and `agent` changes are trusted; a `sync` one follows `github_issues`' trust table, enforced against the issue's author. `create_task` gains `issue:`, replayed as `issue_id`. `github_issues` is deprecated — it keeps firing, `vincent trigger apply` warns — and its events carry the imported issue's id so a trigger can link its task once `github_issue` is removed (§5.3, §6, §8.4, §12.2, §12.3, §13.2, §13.3, §13.4, §14, §15, §16, §17, §20). *Amended 2026-10-07 (task 134.7, issue #754):* the `issues` source maps §13.3's `issue.lane_changed` to a sixth action, `lane_changed`, carrying the lane moved to and from as `lane` and `from_lane` (read from the payload, never at judge time, so a burst reports each move) and `task_id` on a move a root task caused, whose `by` is the new value `task` — local, and so trusted. It is **opt-in**: only a trigger whose `match.action` names it sees it, and the load-time trust check reads an absent `match.action` as the other five, so no armed trigger starts firing on every task start and finish or fires twice on a close. A `sync` lane move comes only from a GitHub close or reopen and is untrusted, as `closed` and `reopened` are. *Amended 2026-11-04 (task 142.17, issue #913):* `sync` is the issue's tracker, GitHub or Jira, through its importer, so a `sync` lane move is a tracker close or reopen; the trust rule is unchanged and the same for both trackers — every untrusted `sync` action needs `allowed_actors` — and only the validator's rationale now names the tracker rather than GitHub. *Amended 2026-10-07 (task 134.15, issue #762):* `create_task` gains `merge_back: {on_conflict: block|agent}` (empty is `block`; not a template), replayed as `merge_back`, which makes the task a side task of the issue — its own worktree cut from the issue's main branch, merged back into it when done (§5.6, §10) — instead of a main task queued behind the issue's main line. It needs `issue:`, and the validator refuses it on an action without one and on every action but `create_task`. The route's 400 stays (task 134 decision 7's amendment applies to the chat handoff only), so the delivery lands `refused` on an issue with no main branch yet, and when `issue:` renders to nothing: `merge_back` is sent regardless, so the author never gets a main or issue-less task they did not ask for. *Amended 2026-10-24 (task 137 decisions 6, 8 and 12); see row 38:* a fifth action, `start_handoff`, replays `POST /v1/handoffs` — a handoff over the project's open `hand_off` issues, named or chosen by `select:` inside the create transaction — and may carry `grant:`, the one place a trigger file authorizes a write to GitHub. The TUI confirms a non-empty grant as it confirms `permission: workflow`, and `create-trigger` and `update-triggers` may stage one and never arm it. A trigger still never replays a pull-request route itself. A selection that finds nothing is refused, so its dedupe key is not spent. The `issues` source gains an opt-in `handoff_changed` action, and `by: handoff` is local and so trusted *Now true 2026-10-28 (task 137.9, issue #842), with three settled refinements:* **widening a grant is arming** — `grant` is a fourth per-file arming switch, so the TUI confirms any edit that adds a capability (not only an empty grant becoming non-empty), `vincent trigger apply` refuses a staged file that adds one on any trigger, armed or not, and narrowing is free; the built-ins therefore stage no wider grant and name the capabilities a human must add. **Trigger attribution travels in the request context** of the in-process replay, never on the wire, so `POST /v1/handoffs` records `created_by: trigger` and `trigger_id` and no HTTP client can claim either; a trigger is not an agent caller, so its grant passes `grant_needs_human`. **`issue_ids` is a list of templates**, each rendering one id as `issue:` does; empty renders are dropped, and when every entry is empty the delivery is refused rather than falling back to a selection, while `select:` is literal and checked at load. The delivery's `task_id` is the handoff's task, so a running handoff holds its trigger's concurrency group and `overrun: queue_coalesce` batches the events that arrive meanwhile. `handoff_changed` carries `outcome`, `from_outcome`, `handoff_id`, `task_id` and `by`; a `sync` one — a GitHub close resolving a waiting item — is untrusted, as `closed` is |
 | 34 | Trigger ingress | *Added 2026-09-13 (task 096 decision 31G).* **A pushed event needs the bearer token and a signature, and no route is exempt from row 4.** `POST /v1/triggers/{id}/events` sits in the same `recover → log → auth` chain as every other route, then verifies the trigger's own `github_hmac_sha256` signature over the raw body, using a secret the daemon reads from its environment (§2). Only a caller on this machine that can read `{data_dir}/token` and holds the secret can deliver, so rows 1 and 4 are untouched. A GitHub.com webhook through a tunnel **cannot** deliver. What works is a sender on the same machine, such as a self-hosted runner, or a relay on the same machine that adds the header. The route is not an MCP tool, because an agent that can inject events can start agents (§13.1, §13.2, §13.4, §16) |
 | 35 | User-configurable TUI keymap | *Added 2026-09-17 (task 118, issue #412).* **An override moves an operation, never a surface's key, and the defaults' own rules hold it.** `tui.keys` in `config.yaml` maps an operation id to one key string in Bubble Tea's key-string form, and `{}` is the shipped keymap. The rebindable set is exactly row 31's vocabulary terms, §6's actions and the global chrome (`palette`, `palette_alt`, `help`, `help_alt`, `next_attention`, `mouse`, `quit`, `new` — the last also the chats board's `n`, one gesture); every surface-local row, multi-key set, `esc`, `ctrl+c`, `ctrl+v`, `tab`, popup confirmation and unregistered alias is fixed and refused by name. One override rebinds its operation on every surface that carries it, and it **replaces** the default rather than aliasing it, so the vacated key is free and two operations may swap in one edit. The registry becomes the TUI's **dispatch** source as well as its rendering source — handlers ask it for an operation's key rather than matching literals — because a keymap the help advertises and a handler ignores is the Pull Request tab bug row 31 closed; a translation layer at the root was beaten because it would be a second source of truth for which context is live. The catalog, the fixed keys, the exceptions and the clause checker live in a new leaf, `internal/keymap`; the registry tests run that checker over the defaults and `internal/config` runs it over the effective keymap at load, on hot reload and on `PATCH /v1/config`, so a bad keymap is refused with the file byte-identical, the `tui.board.group_by` precedent. That is config's second internal import beside `taskstate`, an explicit amendment of task 046 decision 4, and `keymap` is a leaf so the direction stays one-way. A key that already means anything else anywhere is refused, and an exception recorded for a default key does not travel with an operation that moves onto it. `palette_alt` and `help_alt`, and any operation answered where a text field owns the printable keys, refuse a printable key. *Amended 2026-09-21 (task 125.9, issue #542): unless the operation is answered there from a list drawn over the form's rows rather than from the rows themselves — `keymap.listLayer`, keyed by operation and surface, whose one entry is `free_text` on the new-chat form (§12.3, §15).* The daemon still publishes no config event: the TUI applies the keymap on connect, reconnect and the daemon view's config fetch, and after its own editor saves it (§12.3, §13.3, §15) |
-| 36 | Issues pillar | *Added 2026-10-02 (task 130, issue #659). This row **records a decision ahead of its code**, by the author's explicit exception to the same-pull-request rule (task 130 decision 13); it is true once task 130.1–130.18 (issues #660–#677) land, and until then the system is as rows 11 and 26 describe it.* **vincent owns issues; GitHub is a source it imports from and syncs state with.** Each project has an issue set in SQLite, served over REST, SSE, the CLI, MCP and the TUI like tasks and chats. An issue has a global integer id (no per-project number), a title, a description, labels from a per-project catalogue, a `kind` and a local `priority`; its state is `open` or `closed` with a `close_reason` (`completed`, `not_planned`, `duplicate`), and whether it is being worked on is derived from its root tasks, never stored. A task is created **from** an issue with `issue_id`, keeping a pointer and a creation-time snapshot, and fan-out lanes inherit both. An imported issue's source is a row in `issue_remotes` keyed by GitHub's `node_id`, and sync stores the repository each project is bound to. On a GitHub-based project open issues are imported on the `github.poll_interval` tick; **state is two-way**, with GitHub winning a true conflict, while title, body, labels, assignees, milestone and comments are a **read-only mirror**, and issues created in vincent are never pushed. Only a **human's** state change on an imported issue is written back, through a crash-safe outbox; an MCP- or step-originated one is refused (`forge_write_needs_human`) and nothing closes an issue automatically, so row 11 is kept. `github_issue` on `POST /v1/tasks`, `vincent task add --github-issue` and a trigger's `action.github_issue` are **removed**, a breaking change for API clients and trigger files. Supersedes or departs from, each by name in task 130: task 035 decision 2 (the `?workflow=` prefill and the `github_issue` create path; the one daemon-side mapping is kept), decision 4 for the new-task form only, decision 5 (repository identity is now stored), decision 6 and §12.3's "no call until a human opens the issue picker" (standing per-project issue traffic), decision 7 (prefill retargeted to a vincent issue), and decision 10 for issue state and for re-reading the issue entity; §12.3's "no `ETag`/`If-Match`" (issue `PATCH` requires `version`); task 073 decision 5 (issue descriptions render as Markdown); migration 0016's "a later route joins the table without a migration". Keeps task 035 decisions 3, 8 and 9, task 068 decision 1 and task 069 decision 3 (§5.3, §8.4, §12.3, §13, §14, §15 are amended by each item in its own pull request). *Narrowed 2026-10-24 (task 137 decision 6), ahead of its code — true once task 137.7 lands; see row 38:* "only a human's state change is written back" and "nothing closes an issue automatically" hold for every caller **without a grant**. A granted handoff's change to an imported issue is written back through the same outbox under the actor `handoff`, and task 068 decision 1 and task 069 decision 3, kept above, are narrowed by task 137 the same way. Lanes stay derived: a handoff's progress is a derived marker on a `hand_off` issue, never an issue state *Now true 2026-10-28 (task 137.7, issue #840):* and the mirrored thread is narrowed the same way — a granted handoff's comment on an imported issue is stored as `handoff` and posted to GitHub; a human's is still refused `issue_mirrored` |
+| 36 | Issues pillar | *Added 2026-10-02 (task 130, issue #659). This row **records a decision ahead of its code**, by the author's explicit exception to the same-pull-request rule (task 130 decision 13); it is true once task 130.1–130.18 (issues #660–#677) land, and until then the system is as rows 11 and 26 describe it.* **vincent owns issues; GitHub is a source it imports from and syncs state with.** Each project has an issue set in SQLite, served over REST, SSE, the CLI, MCP and the TUI like tasks and chats. An issue has a global integer id (no per-project number), a title, a description, labels from a per-project catalogue, a `kind` and a local `priority`; its state is `open` or `closed` with a `close_reason` (`completed`, `not_planned`, `duplicate`), and whether it is being worked on is derived from its root tasks, never stored. A task is created **from** an issue with `issue_id`, keeping a pointer and a creation-time snapshot, and fan-out lanes inherit both. An imported issue's source is a row in `issue_remotes` keyed by GitHub's `node_id`, and sync stores the repository each project is bound to. On a GitHub-based project open issues are imported on the `github.poll_interval` tick; **state is two-way**, with GitHub winning a true conflict, while title, body, labels, assignees, milestone and comments are a **read-only mirror**, and issues created in vincent are never pushed. Only a **human's** state change on an imported issue is written back, through a crash-safe outbox; an MCP- or step-originated one is refused (`forge_write_needs_human`) and nothing closes an issue automatically, so row 11 is kept. `github_issue` on `POST /v1/tasks`, `vincent task add --github-issue` and a trigger's `action.github_issue` are **removed**, a breaking change for API clients and trigger files. Supersedes or departs from, each by name in task 130: task 035 decision 2 (the `?workflow=` prefill and the `github_issue` create path; the one daemon-side mapping is kept), decision 4 for the new-task form only, decision 5 (repository identity is now stored), decision 6 and §12.3's "no call until a human opens the issue picker" (standing per-project issue traffic), decision 7 (prefill retargeted to a vincent issue), and decision 10 for issue state and for re-reading the issue entity; §12.3's "no `ETag`/`If-Match`" (issue `PATCH` requires `version`); task 073 decision 5 (issue descriptions render as Markdown); migration 0016's "a later route joins the table without a migration". Keeps task 035 decisions 3, 8 and 9, task 068 decision 1 and task 069 decision 3 (§5.3, §8.4, §12.3, §13, §14, §15 are amended by each item in its own pull request). *Narrowed 2026-10-24 (task 137 decision 6), ahead of its code — true once task 137.7 lands; see row 38:* "only a human's state change is written back" and "nothing closes an issue automatically" hold for every caller **without a grant**. A granted handoff's change to an imported issue is written back through the same outbox under the actor `handoff`, and task 068 decision 1 and task 069 decision 3, kept above, are narrowed by task 137 the same way. Lanes stay derived: a handoff's progress is a derived marker on a `hand_off` issue, never an issue state *Now true 2026-10-28 (task 137.7, issue #840):* and the mirrored thread is narrowed the same way — a granted handoff's comment on an imported issue is stored as `handoff` and posted to GitHub; a human's is still refused `issue_mirrored` *Superseded in part 2026-12-11 (task 172, row 41):* an imported issue is no longer a mirror and nothing is written back to its tracker |
 | 37 | Project as root | *Added 2026-10-04 (task 132, issue #694). This row **records a decision ahead of its code**, by the author's explicit exception to the same-pull-request rule (task 132 decision 14); it is true once task 132.1–132.17 (issues #695–#711) land, and until then the system is as §15 describes it.* **The TUI holds exactly one selected project; every project-bearing view shows only that project, and the project overview is the only multi-project view.** The selection is client-side TUI view state, never daemon state, so two TUIs may watch different projects; the daemon, the REST/SSE API, the CLI and MCP stay installation-wide, and the daemon changes only to add per-project counts. Attention stays cross-project on purpose: a badge counts attention tasks in other projects, the bell rings for every project, and `!` switches project when the selected one has nothing left *(amended 2026-11-20, task 165: chats waiting on you count too, in the badge, the tally and `!`; the bell now rings only while the terminal is unfocused, §15)*. The overview replaces §15 view 4 (Projects) in place, keeping its management keys, so there are still thirteen views. Supersedes or departs from, each by name in task 132: task 130's "the cross-project TUI navigation is kept" and its decision 16.1 (the issues list is cross-project); task 009's `[project, workflow]` default (the `project` level of `tui.board.group_by` is deprecated, the default becomes `[workflow]`); task 067 decision 6 (the chats board groups by project); task 052.6 and §15 view 7 (pull requests across projects); task 096 decision 14 (the triggers takeover is filtered client-side; decision 8, trigger files are global, is kept); §15's attention clause (refined, not dropped); §15 view 4 and task 020 decision 1 (replaced in place by the overview); the 2026-10-02 `NOT_PLANNED` closures of #637, #640, #649, #650 and #657. Keeps task 129 decision 4, task 054 decision 1 and task 009 decision 1 (§12.3, §13.2, §15 are amended by each item in its own pull request) |
-| 38 | Handoff pillar | *Added 2026-10-24 (task 137). This row **records a decision ahead of its code**, by the author's explicit exception to the same-pull-request rule (task 137 open question 5); it is true once task 137.2–137.15 land, and until then the system is as rows 11, 33 and 36 describe it.* **Vincent owns the state of a handoff; the admin's workflow owns what it does.** A workshop task leaves a **delivery** — a `kind` (`change`, `reply` or `none`), a title, a Markdown body, a summary and the verified `head_sha` — recorded by `vincent task deliver`, or implicit from the task when it never calls it, replacing the resolve workflows' `vincent-delivered/` file convention. An issue may carry many tasks while it is in progress (task 134's one main worktree, queued main tasks and merged-back side tasks), and it moves to `hand_off` only when nothing is running and its latest delivery is **ready**: automatically for a `hand_off: auto` workflow (the default, and the old behaviour), only by `vincent task deliver --ready` for `hand_off: explicit`, or by a human's `vincent issue ready` (and back with `unready`). Finished work that is not ready leaves the issue `in_progress`, marked `idle`. A **handoff** is a record that claims a set of open `hand_off` issues in one project, each with its delivery snapshotted, and is executed by an ordinary root task running a `role: handoff` workflow, which sees its items as `.Handoff` and `$VINCENT_HANDOFF_FILE`; an issue is in at most one live handoff, and while claimed it takes no new task except from the handoff's own task (`409 issue_in_handoff`). Each item ends **delivered** (closed with a reason, or left open and out of later selections), **returned** (claim released and readiness withdrawn, optionally with a follow-up on the issue's latest main-role task, so the issue goes back to `in_progress`), **waiting** (it outlives the task and resolves itself as delivered when the issue closes, by any actor) or **released**, and every item still unresolved when the task settles is released. The handoff has no state machine of its own and adds no issue state and no lane: a `hand_off` issue carries a derived marker, `pending`, `claimed`, `waiting` or `delivered`. A handoff is started by a human (TUI, CLI), by a trigger's `start_handoff`, or by an agent over MCP with no grant. **Automated forge writes need a grant a human gave**: a closed set of capabilities (`issue.comment`, `issue.close`, `pull.create`, `pull.comment`, `pull.merge`, `pull.close`, `checks.rerun`) given by a human's keypress or by a trigger file only a human arms, checked by one guard over issue and pull-request writes against the caller's handoff task and its items, and written back through task 130.10's outbox under a new actor, `handoff`. Vincent ships no merge-train, review or merge step and no target adapter beyond GitHub; everything else a handoff does is a command step in the admin's workflow. Narrows, each by name in task 137: row 11 and task 068 decision 1 (nothing on the step path reaches GitHub without a grant), task 130 decision 10 (a third, granted writer) and task 069 decision 3 (pull-request tools on a granted handoff's per-step MCP endpoint only); a step's ungranted `vincent github pr` write is refused, a breaking change. Amends task 134 decision 2 and narrows its decision 19 (`hand_off` is ready work, not any done work), and narrows task 130 decision 5 while a handoff claims the issue. Keeps task 096 decision 1, task 130 decision 3 and task 134 decisions 1 and 10 (§5, §8, §12, §13, §15, §16 are amended by each item in its own pull request) |
-| 39 | Jira issue sync | *Added 2026-11-05 (task 142.12, issue #908; task 142 decision 10).* **Jira Cloud is the one native non-GitHub issue provider** (task 142 decisions 1 and 8): a project bound to a Jira site and project key (§5.6) imports that project's issues into its issue set through a native Jira Cloud REST v3 client, `internal/jira`, behind the provider seam `internal/issuesource` (task 142 decision 2) — at parity with task 130's GitHub import for reading: initial import, incremental re-reads, the sweep, the comment mirror and rate-limit backoff. Trigger sources stay generic: there is no `type: jira` trigger, and task 096 decision 2 is departed from for issue sync only. The credential comes only from the variables `jira.user_env` and `jira.token_env` name, read per request and never stored, logged or echoed (decision 4). Jira wins on read: state, close reason, title, body and labels follow Jira, `kind` is seeded once, and priority stays local (decision 9). A Jira issue that disappears is `missing`, never deleted; a restricted-visibility comment is never newly mirrored (one restricted after it was mirrored stays, task 142 open question 12); and a Jira label change arriving by sync is untrusted on `type: issues` triggers, where GitHub's is trusted. *Amended 2026-11-05 (task 142.13, issue #909):* a human's close or reopen of a Jira issue, and a granted handoff's comment on one, are written back through the same crash-safe outbox as GitHub's — a close or reopen as the one workflow transition `jiramap.ChooseTransition` picks (with its resolution; a duplicate writes no issue link), a comment as ADF — under `jira.enabled` and `jira.poll_interval`; a change no single transition achieves fails `no_transition`, `ambiguous_transition` or `transition_needs_fields`. Cloud only; Data Center, OAuth and scoped API tokens are out (decision 7) (§5.6, §12.3, §13.2, §13.4, §14, §16) |
+| 38 | Handoff pillar | *Added 2026-10-24 (task 137). This row **records a decision ahead of its code**, by the author's explicit exception to the same-pull-request rule (task 137 open question 5); it is true once task 137.2–137.15 land, and until then the system is as rows 11, 33 and 36 describe it.* **Vincent owns the state of a handoff; the admin's workflow owns what it does.** A workshop task leaves a **delivery** — a `kind` (`change`, `reply` or `none`), a title, a Markdown body, a summary and the verified `head_sha` — recorded by `vincent task deliver`, or implicit from the task when it never calls it, replacing the resolve workflows' `vincent-delivered/` file convention. An issue may carry many tasks while it is in progress (task 134's one main worktree, queued main tasks and merged-back side tasks), and it moves to `hand_off` only when nothing is running and its latest delivery is **ready**: automatically for a `hand_off: auto` workflow (the default, and the old behaviour), only by `vincent task deliver --ready` for `hand_off: explicit`, or by a human's `vincent issue ready` (and back with `unready`). Finished work that is not ready leaves the issue `in_progress`, marked `idle`. A **handoff** is a record that claims a set of open `hand_off` issues in one project, each with its delivery snapshotted, and is executed by an ordinary root task running a `role: handoff` workflow, which sees its items as `.Handoff` and `$VINCENT_HANDOFF_FILE`; an issue is in at most one live handoff, and while claimed it takes no new task except from the handoff's own task (`409 issue_in_handoff`). Each item ends **delivered** (closed with a reason, or left open and out of later selections), **returned** (claim released and readiness withdrawn, optionally with a follow-up on the issue's latest main-role task, so the issue goes back to `in_progress`), **waiting** (it outlives the task and resolves itself as delivered when the issue closes, by any actor) or **released**, and every item still unresolved when the task settles is released. The handoff has no state machine of its own and adds no issue state and no lane: a `hand_off` issue carries a derived marker, `pending`, `claimed`, `waiting` or `delivered`. A handoff is started by a human (TUI, CLI), by a trigger's `start_handoff`, or by an agent over MCP with no grant. **Automated forge writes need a grant a human gave**: a closed set of capabilities (`issue.comment`, `issue.close`, `pull.create`, `pull.comment`, `pull.merge`, `pull.close`, `checks.rerun`) given by a human's keypress or by a trigger file only a human arms, checked by one guard over issue and pull-request writes against the caller's handoff task and its items, and written back through task 130.10's outbox under a new actor, `handoff`. Vincent ships no merge-train, review or merge step and no target adapter beyond GitHub; everything else a handoff does is a command step in the admin's workflow. Narrows, each by name in task 137: row 11 and task 068 decision 1 (nothing on the step path reaches GitHub without a grant), task 130 decision 10 (a third, granted writer) and task 069 decision 3 (pull-request tools on a granted handoff's per-step MCP endpoint only); a step's ungranted `vincent github pr` write is refused, a breaking change. Amends task 134 decision 2 and narrows its decision 19 (`hand_off` is ready work, not any done work), and narrows task 130 decision 5 while a handoff claims the issue. Keeps task 096 decision 1, task 130 decision 3 and task 134 decisions 1 and 10 (§5, §8, §12, §13, §15, §16 are amended by each item in its own pull request) *Amended 2026-12-11 (task 172, row 41):* the issue capabilities `issue.close` and `issue.comment` are retired — accepted and dropped with a warning for one release, then refused — because no issue write reaches a tracker; the grant covers pull-request writes only |
+| 39 | Jira issue sync | *Added 2026-11-05 (task 142.12, issue #908; task 142 decision 10).* **Jira Cloud is the one native non-GitHub issue provider** (task 142 decisions 1 and 8): a project bound to a Jira site and project key (§5.6) imports that project's issues into its issue set through a native Jira Cloud REST v3 client, `internal/jira`, behind the provider seam `internal/issuesource` (task 142 decision 2) — at parity with task 130's GitHub import for reading: initial import, incremental re-reads, the sweep, the comment mirror and rate-limit backoff. Trigger sources stay generic: there is no `type: jira` trigger, and task 096 decision 2 is departed from for issue sync only. The credential comes only from the variables `jira.user_env` and `jira.token_env` name, read per request and never stored, logged or echoed (decision 4). Jira wins on read: state, close reason, title, body and labels follow Jira, `kind` is seeded once, and priority stays local (decision 9). A Jira issue that disappears is `missing`, never deleted; a restricted-visibility comment is never newly mirrored (one restricted after it was mirrored stays, task 142 open question 12); and a Jira label change arriving by sync is untrusted on `type: issues` triggers, where GitHub's is trusted. *Amended 2026-11-05 (task 142.13, issue #909):* a human's close or reopen of a Jira issue, and a granted handoff's comment on one, are written back through the same crash-safe outbox as GitHub's — a close or reopen as the one workflow transition `jiramap.ChooseTransition` picks (with its resolution; a duplicate writes no issue link), a comment as ADF — under `jira.enabled` and `jira.poll_interval`; a change no single transition achieves fails `no_transition`, `ambiguous_transition` or `transition_needs_fields`. Cloud only; Data Center, OAuth and scoped API tokens are out (decision 7). *Amended 2026-12-11 (task 172):* Jira no longer wins on read and nothing is written back — an imported issue is a snapshot that lives its own lifecycle, a change in Jira raises an upstream note, a re-pull takes Jira's content again, and the outbox, transitions and `mapping` are gone (§5.6) (§5.6, §12.3, §13.2, §13.4, §14, §16) |
 | 40 | Force delete | *Added 2026-11-19 (task 153).* **A row that cannot be archived or deleted has a way out.** `?force=true` on `DELETE /v1/tasks/{id}`, `/v1/chats/{id}` and `/v1/issues/{id}` (§13.2) removes the row from **any state but one holding a live process**, which is refused as `live_process`: the actor that owns the row is still its writer. This relaxes row 30's archived-only rule for the explicit ask alone, and deliberately. Row 30's "refuses rather than cascading" still holds for the ordinary delete. A force delete cascades: a task takes its lanes, its linked chats and any chat handed off to it, and an issue takes the unsettled main and side tasks and open chats holding it. The rows go first, in one transaction. The worktree (§10: git with force, then the directory inside the worktrees root, never the project checkout), container and transcripts are cleaned afterwards and can only warn, because that cleanup is what was failing. §10's standing rule is kept by the simplest reading: a force delete never deletes a branch (§5.5, §5.6, §10, §13.2) |
+| 41 | Imported issues live their own lifecycle | *Added 2026-12-11 (task 172).* **An imported issue is vincent's own once imported.** The poll keeps importing new open issues with a snapshot of their title, body, labels, state and thread; from then on nothing is written to the tracker — no close, reopen, comment or transition, for any actor — and nothing the tracker does changes the local issue. A change upstream (closed, reopened, or title, body or labels edited) raises an **upstream note** on the issue, sets its attention badge and emits `issue.upstream_changed`; a person or an agent dismisses it or **re-pulls** (`POST /v1/issues/{id}/refresh`), which replaces the title, body and labels with upstream's, appends unseen comments and never touches the state. Moved issues are followed silently, unreadable ones say nothing, and a rebind leaves its uncovered remotes `unbound`. It removes the write-back outbox, the Jira transition chooser and `mapping`, `issue_mirrored`, the `moved`/`missing` statuses and the comment pass, and retires the `issue.close`/`issue.comment` grants. It is a replacement, not a setting (task 172 decision 18). Reverses task 130 decisions 9 and 10, task 142 decision 3 and its transition decisions, and task 137's issue grants; keeps task 143 (§5.6, §5.7, §12.3, §13, §14, §15, §16) |
 
 ## 4. Architecture
 
@@ -208,7 +209,7 @@ A registered local git repository.
 | `default_workflow` | optional workflow name preselected in task creation |
 | `max_parallel_tasks` | per-project cap; `null` = no per-project limit (global cap still applies) |
 | `branch_template` | *added 2026-08-13 (task 001).* Optional branch-naming template for this project; `null` inherits `config.yaml`'s `branch_template`, and an unset config means the built-in name. Parsed when written, so a broken template fails at `PATCH /v1/projects/{id}` rather than at every task creation |
-| `issue_source` | *added 2026-11-03 (task 142.6, issue #902).* The project's issue-source binding: `provider` is `derive` (the default, and every project registered before it), `none`, `github` or `jira`; `jira` carries `{ site, project_key, jql, mapping }` (*amended 2026-11-17, task 146:* `{ site, projects: [{ key, jql }], mapping }` — any number of projects on the site, each with its own optional JQL; §5.6). `effective` is the daemon's resolution of `derive` against `origin` — `github` for a github.com remote, `none` otherwise — served so no client derives it; a rendering may reuse an `origin` read up to 10 s old (review F2), a rebind never does. Stored on the project row and edited only through the project routes; **never read from the repository** (task 142 decision 5.2). No field holds a credential. Rules and the rebind are §5.6 |
+| `issue_source` | *added 2026-11-03 (task 142.6, issue #902).* The project's issue-source binding: `provider` is `derive` (the default, and every project registered before it), `none`, `github` or `jira`; `jira` carries `{ site, project_key, jql, mapping }` (*amended 2026-11-17, task 146:* `{ site, projects: [{ key, jql }], mapping }` — any number of projects on the site, each with its own optional JQL; §5.6; *amended 2026-12-11, task 172:* `mapping` is gone from the response, and a request that sends it is accepted with the field ignored and a warning logged). `effective` is the daemon's resolution of `derive` against `origin` — `github` for a github.com remote, `none` otherwise — served so no client derives it; a rendering may reuse an `origin` read up to 10 s old (review F2), a rebind never does. Stored on the project row and edited only through the project routes; **never read from the repository** (task 142 decision 5.2). No field holds a credential. Rules and the rebind are §5.6 |
 
 Registering a project performs validation only (path exists, is a git repo, worktrees
 supported). The repo itself is never modified by registration.
@@ -1845,6 +1846,88 @@ amend §12, §13 and §15 when they land.
 | `handoff` | **derived, never stored.** *Added 2026-10-28 (task 137.10, issue #843; task 137 decisions 5 and 13).* The issue's handoff marker, beside its lane rather than a fifth one: `{ state, handoff_id, task_id }` or none. First match wins: a **closed** issue has none (its close resolved any `waiting` item as `delivered`, so it holds no claim); a **live claim** is `claimed` while the item is unresolved and `waiting` once its outcome is `waiting`, **in any lane** — the claiming handoff's own task may restart work on the issue (§5.7's refusal spares it), which makes it `in_progress`, and the marker stays until the item resolves; an eligible `hand_off` issue is `pending`; a `hand_off` issue that is not eligible is `delivered`, the only reason left being a `delivered` item that names its current delivery at that delivery's `head_sha`, so a follow-up that moves the head makes it `pending` again (*amended 2026-11-21, issue #1042:* such an issue now reads lane `open`, §5.6's `lane`, so `delivered` is the marker of an `open` issue with that item, and every `hand_off` issue without a claim is `pending`); an `in_progress` issue with no unsettled root task is `idle` — finished work that is not ready, a returned item's issue and a side-only issue included; anything else has none. `handoff_id` and `task_id` name the claiming handoff and its task for `claimed` and `waiting`, the delivering handoff and its task for `delivered`, and are null for `pending` and `idle`. The store computes it in SQL (`handoffMarkerExpr`) from `handoffEligibleExpr`, the claim predicate, `laneExpr` and `activeExpr`, never restating them, so the marker, a `select:` and the board cannot disagree; `store.HandoffMarkerOf` is the rule in Go and a table test holds it to the SQL. *Amended 2026-10-28 (task 137.11, issue #844):* the marker gains `paused`, whether the claiming handoff's task is `paused`, read in the same query so a board can say so without a task read per card; it is false for every marker but `claimed` and `waiting`  |
 | comments | author, body and an optional remote key, listed oldest first |
 
+*Amended 2026-12-11 (task 172): **an imported issue lives its own lifecycle.**
+This note supersedes everything below in §5.6, §5.7, §12.3, §13 and §16 that
+says an imported issue mirrors its tracker or writes back to it. Each of those
+passages is marked superseded where it stands and is kept as the record of
+what used to hold.*
+
+- **Nothing is written to a tracker's issues** (task 172 decisions 1, 4).
+  There is no close, reopen, comment or transition sent to GitHub or Jira,
+  and the write-back outbox (`issue_sync_outbox`), the Jira transition
+  chooser and its `mapping`, and the `pending`/`failed`/`conflict` sync
+  states are gone. A close, reopen, edit or comment on an imported issue —
+  by a human, an agent or a handoff — changes vincent's copy only. Writes to
+  pull requests (§5.7 grants, task 068/069) are unaffected.
+- **Content is a snapshot, editable locally** (decision 3). The import
+  copies the title, body, labels, state, the seeded `kind` and the issue's
+  whole comment thread; from then on every field is the issue's own.
+  `editable` lists all five fields for an imported issue as for a local one,
+  any actor may comment on any issue, and `issue_mirrored` is retired. A
+  comment copied from the tracker keeps its provider `remote_key` and is
+  read-only. There is no comment pass: a thread is read once at import and
+  appended to only by a re-pull.
+- **The poll still imports new open issues** (decision 5) on the provider's
+  tick, exactly as before. An issue it already knows is only **observed**:
+  the remote row records what upstream now shows — `upstream_title`,
+  `upstream_body`, `upstream_labels`, `upstream_state` and `upstream_status`
+  (§14) — and the issue itself is never written.
+- **What moved upstream becomes a note** (decisions 2, 6, 8, 9). When an
+  observation finds the state or the title, body or labels changed since the
+  snapshot was last taken, the remote raises its **upstream note**:
+  `state` `closed` (closed upstream) or `open` (reopened upstream), `status`
+  the tracker's own words for a close (GitHub's `state_reason` such as
+  `not_planned`; Jira's status and resolution, `Done · Won't Do`), `changed`
+  for a content edit, and `at`. The observation emits
+  `issue.upstream_changed` (§13.3) as actor `sync`, carrying
+  `upstream_state`, `state_changed`, `content_changed` and, on a close,
+  `status`. A raised note sets the issue's `attention` (§5.6 `lane`,
+  `attention`) as a waiting task does. It is cleared by a dismiss, by a
+  re-pull, and by a local close or reopen, and raised again by the next
+  change upstream. A tracker close therefore never closes the vincent issue,
+  never resolves a `waiting` handoff item (§5.7) and never starts the
+  auto-archive of task 143, whose rule is otherwise unchanged.
+- **Re-pull** (decisions 10, 11). `POST /v1/issues/{id}/refresh` reads the
+  issue from its tracker now and replaces its title, body and labels with
+  upstream's, upserts upstream's comments — ones not seen yet are appended,
+  ones copied before are updated in place, local comments stay — and clears
+  the note. It never touches the state. Any actor may run it, an agent
+  included; it reads upstream and writes only here. It is refused `409` with
+  `details.reason` `issue_not_imported` (a local or unbound issue),
+  `source_unavailable` (the provider is switched off or not wired;
+  `details.why` is `disabled` or `no_client`), `upstream_unreadable` (the
+  tracker no longer lets the daemon read it — not found, gone, moved out of
+  reach) or `upstream_failed` (any other read failure, `details.why` naming
+  it); nothing is written then. `POST /v1/issues/{id}/upstream/dismiss`
+  clears the note and changes nothing else.
+- **Moved and missing are gone** (decision 7). `remote_status` is `''`
+  (live) or `unbound`. The open-set sweep asks after each remote that was
+  open upstream and that the binding's open listing lacks: a closed one is
+  observed (and raises its note), one a source can still read where it went
+  (Jira) is followed silently — repo, number, URL and key rewritten, one
+  `issue.updated {changed: ["remote"]}` — and one it cannot read says
+  nothing and stays as it is. Nothing is deleted any more: the 410 delete of
+  2026-10-23 is withdrawn. A re-pull of an unreadable issue fails
+  `upstream_unreadable`.
+- **A rebind leaves remotes unbound** (decision 14). The remotes a rebind
+  no longer covers are marked `unbound`: not observed, no note, not
+  re-pullable. Binding back resumes them — the next observation resets the
+  status to live.
+- **Agents treat imported issues as local** (decision 13).
+  `forge_write_needs_human` no longer applies to issue writes; it guards
+  pull-request writes only. The grants `issue.close` and `issue.comment` are
+  retired (decision 16): a handoff create or a trigger's `grant` naming one
+  is accepted, the capability dropped and a deprecation warning logged, for
+  one release, after which they will be refused.
+- **Upgrade** (decision 15, migration 0075). The outbox is dropped with any
+  unsent write — pending and failed writes are lost, and the release notes
+  say so. Every imported issue's current title, body, labels and state
+  become its upstream snapshot, with no note. `moved` and `missing` remotes
+  become live again, the comment cursor columns of `issue_sync_state` are
+  dropped, and a Jira binding's stored mapping is cleared. A binding request
+  that still sends `mapping` is accepted, the field ignored and a warning
+  logged (decision 16).
+
 #### Issue lifecycle
 
 A third vocabulary, separate from §6's and §5.5's for chat's reason: an issue
@@ -1862,7 +1945,7 @@ Asking a human's or an agent's action from the state it leads to — closing a
 closed issue — is invalid, the `409` a task gives for an action outside its
 states. For **sync** the same request is a **no-op**, never an error: the remote
 is the authority for an imported issue and a poll that re-reads an unchanged
-one must change nothing. Closing stamps `closed_at` and the reason; reopening
+one must change nothing. *Superseded 2026-12-11 (task 172): sync no longer takes any lifecycle action — the remote is no longer the authority, and `remote_closed`/`remote_reopened` are issued by nothing; an upstream close raises a note instead; see the task 172 note at the top of §5.6.* Closing stamps `closed_at` and the reason; reopening
 clears both and `duplicate_of_issue_id`. Every write names its actor —
 `human`, `agent`, `sync` or `handoff` — and §13.3's `issue.*` events carry it as `by`.
 *Amended 2026-10-24 (task 137.4, issue #837):* `handoff` is the fourth actor
@@ -1943,7 +2026,7 @@ rules the routes settled:
   — while `kind` and `priority`, which are local, stay editable. The rule is
   `internal/issues`'s, keyed on the actor not being `sync`, and an issue's
   `editable` field lists what a client may offer. A local issue, and one whose
-  remote row is a tombstone, is editable throughout.
+  remote row is a tombstone, is editable throughout. *Superseded 2026-12-11 (task 172): every field of an imported issue is editable and `issue_mirrored` is retired; see the task 172 note at the top of §5.6.*
 - **`duplicate_of` is optional and same-project.** A close may name the issue
   this one duplicates only with reason `duplicate`; it must be another, existing
   issue in the same project. Omitting it is valid, as on GitHub. It is set in
@@ -1957,7 +2040,7 @@ of such an issue is refused — `409 invalid_state` with `details.reason:
 forge_write_needs_human` — and `agent` now covers, besides an MCP tool call,
 a request carrying a step's or a chat agent's marker header (§13.1). A local
 issue, and one whose remote is `moved` or `missing`, writes nothing back and
-is not refused: the change stays local, and the issue's `sync` block says why.
+is not refused: the change stays local, and the issue's `sync` block says why. *Superseded 2026-12-11 (task 172): nothing is written back; an agent may close or reopen any issue, and the `sync` block is gone; see the task 172 note at the top of §5.6.*
 
 *Amended 2026-10-28 (task 137.7, issue #840).* A third writer reaches
 GitHub: a live handoff's task, under a grant a human gave (§3 row 38). An
@@ -1973,7 +2056,7 @@ is stored locally and enqueues an `add_comment` write with it; on success
 the comment row takes GitHub's comment id as its `remote_key`, so the
 comment sync updates it in place. A human's comment on that thread is still
 refused `issue_mirrored` (task 130 decision 24.3), and a local issue needs
-no grant: an ungranted agent's write to one stays `agent`.
+no grant: an ungranted agent's write to one stays `agent`. *Superseded 2026-12-11 (task 172): the guard covers pull-request writes only, and `issue.close`/`issue.comment` are retired grants; see the task 172 note at the top of §5.6.*
 
 *Amended 2026-11-03 (task 142.5, issue #901).* "Writes back" is no longer
 "has a live GitHub remote": an issue writes back when it has a live remote
@@ -1982,7 +2065,7 @@ GitHub and Jira today. Everything above that says GitHub — the guard, the
 human close or reopen that enqueues `set_state`, the granted comment that
 enqueues `add_comment` — holds for a live Jira remote alike, with the
 provider's own comment id as `remote_key`. A moved or missing remote, and a
-remote of a provider the registry does not know, keep their writes local.
+remote of a provider the registry does not know, keep their writes local. *Superseded 2026-12-11 (task 172): no provider writes back; see the task 172 note at the top of §5.6.*
 
 *Amended 2026-10-02 (task 130.8, issue #667).* Sync exists: the daemon imports
 and refreshes a GitHub-based project's issues on §12.3's `github.poll_interval`
@@ -2009,7 +2092,7 @@ tick, as actor `sync`. Three rules it settled:
   discussion. An issue a live main or side task holds (task 134.12) is
   refused the delete as a human is, and is marked `missing` instead; the
   scan does not retry it. A "sync now" (`POST /v1/projects/{id}/issues/sync`)
-  runs the scan on that pass rather than waiting out its day.
+  runs the scan on that pass rather than waiting out its day. *Superseded 2026-12-11 (task 172): `remote_status` is `''` or `unbound`; a moved issue is followed silently, an unreadable one says nothing, and the scan deletes nothing; see the task 172 note at the top of §5.6.*
 - **The repo binding is sticky.** The first successful sync records the repo
   the project is bound to (task 130 decision 2). A later tick whose `origin`
   names a different repo stops that project's sync with reason
@@ -2050,7 +2133,7 @@ holds (task 142 decision 6).
   and waits for it to stop, and a pass that started from a project read
   before the rebind stands down, so no pass writes the abandoned binding back.
   A change to only `jql` or `mapping` is not a rebind; an issue that leaves the narrowed
-  set is marked `missing` by the sweep (task 142 decision 9.11).
+  set is marked `missing` by the sweep (task 142 decision 9.11). *Superseded 2026-12-11 (task 172): a rebind marks the uncovered remotes `unbound` and nothing else; an issue that leaves the narrowed set is no longer marked, and `mapping` is ignored; see the task 172 note at the top of §5.6.*
 
 *Amended 2026-11-17 (task 146).* A `jira` binding names **one or more
 projects** on its site: `projects` is a list of 1–50 `{ key, jql? }`, each
@@ -2103,7 +2186,12 @@ project's Jira project **id** is recorded on its sync row on the first
 successful pass, and a later pass that resolves the bound key to a different
 id stops with `binding_changed` and re-keys nothing (task 142 decision 13.6);
 a rebind deletes the row and so starts over. Write-back of a Jira issue's
-state and comments is not yet wired: their outbox rows wait `no_client`.
+state and comments is not yet wired: their outbox rows wait `no_client`. *Amended 2026-12-11 (task 172):* a moved Jira issue is followed silently
+and stays live, an unreadable one says nothing until a re-pull asks, and a
+close upstream is reported in the tracker's words (`jiramap.StatusText`) on
+the upstream note rather than mapped to a close reason; a comment's
+visibility rule now applies at import and re-pull only, since nothing re-reads
+a thread in between.
 
 *Amended 2026-11-05 (task 142.13, issue #909).* The last sentence above is no
 longer true: Jira write-back is wired. A human's close or reopen of an issue
@@ -2135,7 +2223,7 @@ the drain can settle a write after the importer chose what to re-read — so
 such an issue keeps its state until the next pass reads it by id. A granted handoff's comment is posted as
 ADF (`render.MarkdownToADF`) and its Jira comment id recorded as the local
 comment's `remote_key`, so the comment sync updates it in place. Title, body,
-labels, assignment and In Progress are not written.
+labels, assignment and In Progress are not written. *Superseded 2026-12-11 (task 172): Jira write-back, the transition chooser and the binding's `mapping` are removed; see the task 172 note at the top of §5.6.*
 
 *Amended 2026-10-03 (task 130.16, issue #675; task 130 decision 24).* The
 **discussion thread** exists. An issue's comments are listed oldest first and
@@ -2169,7 +2257,7 @@ narrowed by the forge-write guard above. "Nothing is ever posted to GitHub"
 now holds except for a granted handoff's comment, which the outbox posts as
 `add_comment`. And an `agent`'s comment on an issue with a live remote is
 refused `forge_write_needs_human`, not `issue_mirrored`, unless it is that
-granted handoff's; a `human`'s is still `issue_mirrored`.
+granted handoff's; a `human`'s is still `issue_mirrored`. *Superseded 2026-12-11 (task 172): there is no comment pass — a thread is copied at import and appended to by a re-pull — any actor may comment on any issue, and nothing is ever posted to a tracker; see the task 172 note at the top of §5.6.*
 
 *Amended 2026-10-07 (task 134, issue #748).* The issues UX is decided, and
 this note records its design ahead of the code, which lands with task 134's
@@ -2414,6 +2502,18 @@ transaction, with `handoff.settled` when it was the last wait (§5.6).
 reads "enqueued for the issue's provider": a verb's close and comment on an
 issue that writes back (§5.6's 142.5 note) are guarded and enqueued whatever
 the provider.
+
+*Amended 2026-12-11 (task 172).* The verbs' close and comment on an imported
+issue are local like any other (§5.6's task 172 note): they ask no guard, are
+made by the caller's own actor, and enqueue nothing. `issue.close` and
+`issue.comment` are retired from the grant vocabulary — a create naming one
+is accepted, the capability dropped from `grant_json` and a deprecation
+warning logged, for one release, after which it will be refused — so the
+vocabulary a grant stores is `pull.create`, `pull.comment`, `pull.merge`,
+`pull.close` and `checks.rerun`. "Any actor, `sync` included" in the close
+rule above is now any actor but `sync`, which no longer closes an issue: a
+close upstream leaves a `waiting` item waiting until the issue is closed in
+vincent.
 
 **`issue_in_handoff`** (decision 14, scope settled 2026-10-24). While an item
 claims an issue, no route adds work to it: a root task created with its
@@ -9394,7 +9494,7 @@ github:
   enabled: true                # read GitHub issues and pull requests (§13.2)
   poll_interval: 5m            # import GitHub issues and reconcile pull-request links this often; 0 = off, negative refused (tasks 052, 130.8, 142.7)
 jira:                          # Jira Cloud issue sync, for projects bound to jira (task 142.7, 2026-11-04)
-  enabled: true                # false = no Jira sync pass and no Jira write-back
+  enabled: true                # false = no Jira sync pass and no re-pull from Jira (task 172: nothing is written back)
   poll_interval: 5m            # run the Jira sync pass this often; 0 = off; negative is refused
   user_env: JIRA_USER          # the NAME of the variable holding the account email, never its value
   token_env: JIRA_API_TOKEN    # the NAME of the variable holding the API token, never its value
@@ -9834,6 +9934,28 @@ variable `no_credential`. A 401 or 403 ends the pass with no fast retry. The
 write-back drain still has no Jira source, so Jira outbox rows keep waiting
 `no_client` until task 142.13. *Amended 2026-11-05 (task 142.13, issue
 #909): it has one now; see the write-back note above, and §5.6.*
+
+*Amended 2026-12-11 (task 172).* The issue state write-back drain is
+**removed**, with the outbox it drained (§5.6's task 172 note): every note
+above about the drain, its compare-and-set, its retry classes, its
+`disabled`/`no_client` holds, the import keeping the local state against a
+pending or failed write, and the Jira source registered with it is
+superseded. So is the **comment pass**: an issue's thread is read once from
+`issues/{n}/comments` (or Jira's comment listing) when the issue is first
+imported or a placeholder adopted, before the issue is written, and appended
+to only by a re-pull. An import — and a placeholder adoption — of an issue
+already known no longer writes it: it records the upstream snapshot and
+raises the issue's note when the state or content moved, and a placeholder
+is re-keyed without adopting GitHub's state. The daily sweep asks after the
+remotes that were open upstream when the poll last looked: a closed one is
+observed, one the source reads where it went is followed silently, and one
+it cannot read is left alone, never marked and never deleted. `github.*` and
+`jira.*` still gate the import, and now also a re-pull of that provider's
+issues (`POST /v1/issues/{id}/refresh` answers `source_unavailable` with
+`why: disabled` while the provider's `enabled` is false or its
+`poll_interval` is 0). A Jira binding's `mapping` configures nothing: a
+binding request that sends it is accepted, the field ignored and a
+deprecation warning logged, for one release.
 
 *Amended 2026-08-29 (task 055).* This was the daemon's **first** standing
 outbound network traffic when it landed, and that sentence read as though it
@@ -10855,6 +10977,10 @@ drain's preflight finds GitHub at the desired value and settles the row
 so a crash between GitHub's answer and the settle posts the comment again on
 restart. It is the one at-least-once write, visible rather than lost; a copy
 the comment sync imported in between is dropped when the row settles.
+*Superseded 2026-12-11 (task 172):* there is no outbox and no write-back
+to recover. A re-pull is one transaction after its read, so a crash before
+the commit leaves the issue as it was and the re-pull can simply be asked
+again.
 
 *Added 2026-10-07 (task 134.12, issue #759).* Handing an issue's main
 worktree from a settled main task to the next (§10's fourth creation mode)
@@ -11672,6 +11798,16 @@ GET    /v1/issues/{id}                  *Added 2026-10-02 (task 130.3).* The row
                                         moved or missing remote is commentable though its body
                                         is not editable. A client reads it rather than
                                         inferring it from `editable`
+                                        *Amended 2026-12-11 (task 172):* `commentable` and the
+                                        `sync` block are gone — every issue takes a comment and
+                                        nothing is written back. An imported issue's `source`
+                                        carries `remote_state` (what upstream last showed, not
+                                        the issue's own state), `remote_status` (the tracker's
+                                        words for it), `status` (`unbound`, omitted while live)
+                                        and `note: { state?, status?, changed, at }` (null
+                                        while no note is raised); a raised note sets
+                                        `attention`. `GET /v1/projects/{id}/issues/sync` loses
+                                        `writes_pending`, `writes_failed` and `writes_conflict`
                                         *Amended 2026-10-28 (task 137.11, issue #844):*
                                         `handoffs: [{ handoff_id, task_id, state, outcome,
                                         outcome_at, outcome_by }]`, newest first — every
@@ -11689,6 +11825,8 @@ PATCH  /v1/issues/{id}                  *Added 2026-10-02 (task 130.3).* { versi
                                         `issue_mirrored` for an imported issue's title, body or
                                         labels (§5.6). A patch that changes nothing is a 200
                                         that writes and announces nothing
+                                        *Amended 2026-12-11 (task 172):* `issue_mirrored` is
+                                        retired — every field of an imported issue is editable
 POST   /v1/issues/{id}/close            *Added 2026-10-02 (task 130.3).* { reason?, duplicate_of? }
                                         — `completed` (the default), `not_planned` or
                                         `duplicate`; `duplicate_of` per §5.6, otherwise **400**.
@@ -11702,6 +11840,10 @@ POST   /v1/issues/{id}/close            *Added 2026-10-02 (task 130.3).* { reaso
                                         only GitHub's.
                                         *Amended 2026-10-28 (task 137.7):* unless the agent is
                                         a live handoff's task granted `issue.close` on it
+                                        *Amended 2026-12-11 (task 172):* no close is written
+                                        back and none is refused `forge_write_needs_human`;
+                                        any actor closes any issue, and a raised upstream note
+                                        is cleared
 POST   /v1/issues/{id}/ready            *Added 2026-10-24 (task 137.15, issue #848).* {} →
                                         the issue. Marks its latest finished main-line
                                         delivery ready (§5.3, §5.6), `ready_by` the caller
@@ -11723,6 +11865,26 @@ POST   /v1/issues/{id}/reopen           *Added 2026-10-02 (task 130.3).* {}. Reo
                                         reopen of an issue that writes back is **409**
                                         `forge_write_needs_human` (task 130.10)
                                         — whatever its provider (task 142.5)
+                                        *Amended 2026-12-11 (task 172):* as for close, the
+                                        reopen is local, any actor's, and clears the note
+POST   /v1/issues/{id}/refresh          *Added 2026-12-11 (task 172).* {} → the issue.
+                                        Re-pulls an imported issue (§5.6's task 172 note):
+                                        reads it from its tracker now, replaces its title, body
+                                        and labels with upstream's, upserts upstream's comments
+                                        (new ones appended, local ones kept), clears the note;
+                                        never touches the state. Any actor, MCP included.
+                                        **409** with `details.reason` `issue_not_imported` (a
+                                        local or `unbound` issue), `source_unavailable`
+                                        (`details.why` `disabled` or `no_client`),
+                                        `upstream_unreadable` (`details.why` the provider's
+                                        reason: `not_found`, `gone`, `moved`) or
+                                        `upstream_failed` (`details.why` e.g. `rate_limited`,
+                                        `unreachable`); nothing is written then. **404** for
+                                        an unknown issue
+POST   /v1/issues/{id}/upstream/dismiss *Added 2026-12-11 (task 172).* {} → the issue.
+                                        Clears its upstream note and changes nothing else;
+                                        an issue with no note answers unchanged. **404** for
+                                        an unknown issue
 GET    /v1/issues/{id}/comments         *Added 2026-10-03 (task 130.16).* The thread, oldest
                                         first: `{comments: [{id, issue_id, author, body,
                                         remote, remote_key?, created_at, updated_at}]}`.
@@ -11739,6 +11901,9 @@ POST   /v1/issues/{id}/comments         *Added 2026-10-03 (task 130.16).* {body}
                                         handoff's task granted `issue.comment` on the issue,
                                         whose comment is stored as `handoff` and posted to
                                         GitHub through the outbox's `add_comment` (§5.6)
+                                        *Amended 2026-12-11 (task 172):* any actor comments on
+                                        any issue and nothing is posted to a tracker; neither
+                                        409 applies
 POST   /v1/handoffs                     *Added 2026-10-24 (task 137.5, issue #838).* Start a
                                         handoff (§5.7): { project_id, workflow, issue_ids |
                                         select, grant?, title?, paused?, description?, fields?,
@@ -11810,6 +11975,9 @@ POST   /v1/handoffs/{id}/items/{issue_id}/release
                                         on an imported issue, `issue_mirrored` for a human's
                                         comment on one, and a follow-up's own 409s; **404** for
                                         an unknown handoff or an issue that is not its item
+                                        *Amended 2026-12-11 (task 172):* neither
+                                        `forge_write_needs_human` nor `issue_mirrored` is
+                                        answered any more; a verb's close and comment are local
 DELETE /v1/issues/{id}                  *Added 2026-10-02 (task 130.3).* Permanent, from any
                                         state (§5.6) → **204**. An imported issue leaves its
                                         tombstone; upstream is never touched; its tasks keep
@@ -13938,6 +14106,25 @@ write `conflict` with `last_reason` `resolution_overridden` in the same
 transaction, and the event's `changed` names `sync` too: the provider still
 wins the reason, and the issue's sync block says that it did.
 
+*Amended 2026-12-11 (task 172).* The import no longer writes a known issue,
+so it emits no `issue.updated` with a state or label delta, no
+`issue.state_changed`, `issue.labels_changed` or `issue.comment_updated` by
+`sync`, and no `changed: ["sync"]` (the write-back and its `reason_from`/
+`reason_to` re-marking are gone). Sync still emits `issue.created` (with the
+imported thread's `issue.comment_added`), `issue.updated {changed:
+["remote"]}` when a moved issue is followed, and one new kind:
+
+| Type | Payload |
+|---|---|
+| `issue.upstream_changed` | `{ id, upstream_state, state_changed, content_changed, status?, by }` — an observation found the issue closed or reopened upstream (`state_changed`, `upstream_state` `open` or `closed`, `status` the tracker's words for a close) or its title, body or labels edited there (`content_changed`); `by` is always `sync`. The issue itself did not change |
+
+A dismiss emits `issue.updated {changed: ["upstream"]}`; a re-pull emits
+`issue.updated` naming what moved (`title`, `body`, `remote`, and `upstream`
+when it cleared a note), `issue.labels_changed` when the labels did, and an
+`issue.comment_added` or `issue.comment_updated` per comment written, all by
+its caller's actor. A rebind's `changed: ["remote_status"]` now marks a remote
+`unbound`.
+
 *Amended 2026-10-07 (task 134.6, issue #753).* An issue's lane (§5.6) is
 derived, so until now nothing announced a move: a client saw it only by
 re-listing on every task event. Two changes make it observable. **`issue_id`
@@ -14320,6 +14507,19 @@ judged by the forge guard instead: refused `forge_write_needs_human` unless
 its task is a live handoff granted `issue.comment` on the issue, whose
 comment is posted to GitHub. `issue_close`, `issue_reopen` and
 `issue_comment` describe the grant rather than "only a human may".
+
+*Amended 2026-12-11 (task 172, issue tools).* Nothing an issue tool does
+reaches a tracker any more (§5.6's task 172 note), so `issue_close`,
+`issue_reopen` and `issue_comment` are refused neither
+`forge_write_needs_human` nor `issue_mirrored`, on any issue, and their
+descriptions say the change stays in vincent; `issue_patch` edits every field
+of an imported issue. Two tools are new, and no exclusion: `issue_refresh`
+replays `POST /v1/issues/{id}/refresh` — an agent may re-pull, since it reads
+upstream and writes only here (task 172 decision 11) — and
+`issue_upstream_dismiss` replays `POST /v1/issues/{id}/upstream/dismiss`.
+`handoff_deliver` closes and comments locally. `project_issue_sync` stays a
+human act: there is nothing left for it to flush, but it still spends the
+provider's quota on demand.
 
 *Amended 2026-10-24 (task 137.5, issue #838).* Starting and reading handoffs
 are three tools, and no exclusion: `handoff_start` replays `POST
@@ -15044,7 +15244,16 @@ CREATE TABLE issue_remotes (           -- an imported issue's source; NULL issue
   remote_updated_at TEXT,
   synced_at         TEXT,                   -- NULL = never synced
   suppressed        INTEGER NOT NULL DEFAULT 0,
-  remote_status     TEXT NOT NULL DEFAULT '', -- '' live | moved | missing (migration 0038)
+  remote_status     TEXT NOT NULL DEFAULT '', -- '' live | unbound (migration 0038; moved, missing gone in 0075)
+  upstream_title    TEXT NOT NULL DEFAULT '', -- what the poll last saw upstream (task 172, migration 0075)
+  upstream_body     TEXT NOT NULL DEFAULT '',
+  upstream_labels   TEXT NOT NULL DEFAULT '[]', -- JSON array of names
+  upstream_state    TEXT NOT NULL DEFAULT 'open', -- open | closed
+  upstream_status   TEXT NOT NULL DEFAULT '', -- the tracker's words for it
+  note_state        TEXT NOT NULL DEFAULT '', -- the upstream note: '' | closed | open
+  note_status       TEXT NOT NULL DEFAULT '',
+  note_changed      INTEGER NOT NULL DEFAULT 0, -- title, body or labels moved upstream
+  note_at           TEXT,                   -- when the note was last raised
   UNIQUE (project_id, provider, remote_key) -- per project, deliberately not global
 );
 
@@ -15103,30 +15312,11 @@ CREATE TABLE issue_sync_state (        -- one row per project the importer polle
   last_full_scan_at  TEXT,
   rate_limited_until TEXT,
   requested_at       TEXT,                      -- a pending "sync now"
-  comment_watermark  TEXT,                      -- the comment pass's own (task 130.16, migration 0041)
-  comment_since      TEXT,
-  comment_etag       TEXT NOT NULL DEFAULT '',
   remote_project_id  TEXT,                      -- the provider's id of the bound project, sticky (task 142.12, migration 0054)
   import_cursor      TEXT NOT NULL DEFAULT ''   -- an id-ordered initial import's resume point; '' otherwise
 );
 
-CREATE TABLE issue_sync_outbox (       -- an imported issue's state write-back (task 130.10, migration 0039)
-  id              INTEGER PRIMARY KEY AUTOINCREMENT,
-  issue_id        INTEGER NOT NULL REFERENCES issues(id) ON DELETE CASCADE,
-  op              TEXT NOT NULL DEFAULT 'set_state',
-  desired_json    TEXT NOT NULL,               -- {state, state_reason?, duplicate_of?} in GitHub's terms
-  base_json       TEXT NOT NULL,               -- the value vincent last saw on GitHub
-  status          TEXT NOT NULL DEFAULT 'pending', -- pending|done|failed|conflict|superseded
-  attempts        INTEGER NOT NULL DEFAULT 0,
-  next_attempt_at TEXT NOT NULL,
-  last_reason     TEXT NOT NULL DEFAULT '',
-  origin          TEXT NOT NULL,               -- human|agent|sync|handoff
-  created_at      TEXT NOT NULL,
-  updated_at      TEXT NOT NULL,
-  comment_id      INTEGER                      -- add_comment's local comment (task 137.7, migration 0047)
-);
-CREATE INDEX issue_sync_outbox_due_idx ON issue_sync_outbox (status, next_attempt_at);
-CREATE INDEX issue_sync_outbox_issue_idx ON issue_sync_outbox (issue_id, id);
+-- issue_sync_outbox (task 130.10, migration 0039) was dropped by migration 0075 (task 172).
 
 CREATE TABLE handoffs (                -- §5.7 (task 137.4, migration 0046)
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -15346,6 +15536,7 @@ now". A project with no row reads as ok, which is why `ok` defaults to 1 and a
 first failure is an `issue.sync_changed` transition (§13.3) while a first
 success is not. It cascades with its project. `issue_remotes.remote_status` is
 §5.6's `''`/`moved`/`missing`; it never deletes the row it describes.
+*Amended 2026-12-11 (task 172):* `''`/`unbound`.
 
 *Added 2026-10-03 (task 130.10, issue #669, migration 0039).*
 `issue_sync_outbox` is written in the transaction of the state change it
@@ -15361,6 +15552,20 @@ GitHub remote, inserted with the comment and naming it in `comment_id`;
 holds the issue's state: supersession, the import's hold and the issue's
 `sync` block read `set_state` rows only, and the project's counts take each
 operation's newest row apart.
+
+*Amended 2026-12-11 (task 172, migration 0075).* `issue_sync_outbox` is
+**dropped**, with any write it still held — nothing is written back to a
+tracker (§5.6's task 172 note), and the release notes say that pending and
+failed writes are lost. Each `issue_remotes` row gains the upstream snapshot
+(`upstream_title`, `upstream_body`, `upstream_labels`, `upstream_state`,
+`upstream_status`) the observation compares against, and the upstream note
+(`note_state`, `note_status`, `note_changed`, `note_at`). The migration seeds
+the snapshot from each issue's current title, body, labels and state — every
+imported issue was a mirror until then — with no note, resets `moved` and
+`missing` to live (`remote_status` is now `''` or `unbound`), drops
+`issue_sync_state`'s `comment_watermark`, `comment_since` and
+`comment_etag` with the comment pass, and clears `projects.jira_mapping_json`.
+The schema above is the current one; the 0039 and 0047 notes are history.
 
 *Amended 2026-11-03 (task 142.5, issue #901).* Both ops are enqueued for a
 live remote of **any** provider `internal/issueprovider` declares as writing
@@ -18244,6 +18449,27 @@ stream for the live tail.
    `chats unavailable` rather than failing the screen. The screen also
    re-reads on a `chat.*` event of a listed chat or whose `linked_task_id`
    is a listed task. The tab is client-only and unpaged.
+
+   *Amended 2026-12-11 (task 172):* an imported issue is vincent's own
+   (§5.6's task 172 note), and view 13 says so. Every row of the issue form
+   is editable on it — no row is drawn "mirrored from GitHub". `X` closes or
+   reopens it without a confirmation, since nothing reaches the tracker, and
+   `W` comments on any loaded issue; a comment copied from the tracker is
+   still marked as the provider's. The facts gain an **`upstream`** line
+   while the issue's note is raised — `closed upstream (Done · Won't Do)`,
+   `reopened upstream`, `changed upstream`, joined by `·` and followed by
+   when it was raised — and the note lights the lane's `!` as `attention`
+   does. Two keys, neither a vocabulary term (on `i` and `X`'s precedent):
+   **`P`** re-pulls after a y/n — "Re-pull issue #N from <provider>? Its
+   title, description and labels are replaced with the tracker's, and
+   comments added there since are appended; local comments and the issue's
+   state stay as they are." — because it overwrites local edits; **`u`**
+   dismisses the note at once, since the next change upstream raises it
+   again. Each is withheld from the hints where it does nothing (`P` on a
+   local or `unbound` issue, `u` with no note) and answers with a one-line
+   note if pressed there. A failed re-pull shows its reason. The issues
+   list's sync edge no longer shows write-back counts, and the project form
+   no longer carries the Jira mapping.
 
 14. **Chat search.** *Added 2026-11-19 (task 158, issue #1022).* A takeover
     reached from the command palette's "search all chats", on any tab, and
@@ -21188,6 +21414,17 @@ the whole of the posture, not a set of tips.
   best-effort marker, not a privilege boundary: it keeps the honest path
   inside what a human granted, and a full-auto agent with its own
   credentials is no more contained than before.
+  *Amended 2026-12-11 (task 172):* no issue write reaches a tracker any more
+  (§5.6), so the guard covers the six pull-request writes only; an agent's
+  close, reopen or comment on an imported issue changes vincent's copy and
+  needs no grant. The daemon's issue-tracker traffic is reads only — the
+  poll and a re-pull, which an agent may ask for — so a GitHub token or Jira
+  credential needs read access for issues; write scope is used only for
+  pull requests. Third-party text now also arrives by a re-pull, which
+  replaces an issue's title, body and labels with the tracker's: the same
+  exposure as an import, and reached by an agent the same way. An
+  `upstream_changed` event is `by: sync`, so a `type: issues` trigger
+  matching it needs `allowed_actors` like any other sync event.
 - **No project scope.** Triggers are global and live in `{config_dir}`, never in
   `.vincent/`, so merge rights on a repository cannot start agents on a
   maintainer's machine (task 096 decision 8). The accepted cost is that a
@@ -21469,9 +21706,13 @@ carries the rest.
 | A pull request's head cannot be fetched | *Added 2026-08-30 (task 064).* A task created from a pull request runs on that pull request's head branch, so the fetch has nothing to fall back to. The task blocks with `pull_fetch_failed` at admission — deliberately unlike §10's base fetch, which is silent because a local base is always a valid answer |
 | A branch push was rejected by the remote | *Added 2026-08-31 (task 069).* `push_rejected`. A non-fast-forward, a protected branch or a declined pre-receive hook — git reports all three by rejecting the ref, and vincent does not force past any of them, for the reason `pull_branch_diverged` gives: the local branch may hold commits nobody pushed. No pull request is created and nothing on the remote changes |
 | A branch push could not authenticate | *Added 2026-08-31 (task 069).* `push_no_credential`. The push runs with `GIT_TERMINAL_PROMPT=0`, so a credential helper that wants a terminal fails here rather than parking a request handler on a prompt nobody can answer |
-| A Jira write no single transition achieves | *Added 2026-11-05 (task 142.13, issue #909).* The outbox row fails, terminal, and the local state stays as the human set it: `no_transition` when no available transition reaches the request (a workflow with no direct path to Done; an empty list, which a missing *Transition issues* permission also causes), `ambiguous_transition` when several do (name one in the binding's `mapping.overrides`), `transition_needs_fields` when the one that would needs a required screen field vincent does not set. A reason is never degraded to make one fit |
-| A Jira write's credential may not write | *Added 2026-11-05 (task 142.13).* A 403 on a transition or comment POST is `no_write_scope`, terminal, as GitHub's; a 403 on a read stays `forbidden`. No `mypermissions` probe is made |
-| Jira's search still shows the state from before a write | *Added 2026-11-05 (task 142.13 decision 1).* The importer re-reads by id any listed issue whose listed state contradicts the local one while its newest state write is `done`, and adopts only what that read says, so search lag never reverts a write just sent |
+| A Jira write no single transition achieves | *Added 2026-11-05 (task 142.13, issue #909).* The outbox row fails, terminal, and the local state stays as the human set it: `no_transition` when no available transition reaches the request (a workflow with no direct path to Done; an empty list, which a missing *Transition issues* permission also causes), `ambiguous_transition` when several do (name one in the binding's `mapping.overrides`), `transition_needs_fields` when the one that would needs a required screen field vincent does not set. A reason is never degraded to make one fit *Superseded 2026-12-11 (task 172):* nothing is written to Jira any more (§5.6) |
+| A Jira write's credential may not write | *Added 2026-11-05 (task 142.13).* A 403 on a transition or comment POST is `no_write_scope`, terminal, as GitHub's; a 403 on a read stays `forbidden`. No `mypermissions` probe is made *Superseded 2026-12-11 (task 172):* nothing is written to Jira any more (§5.6) |
+| Jira's search still shows the state from before a write | *Added 2026-11-05 (task 142.13 decision 1).* The importer re-reads by id any listed issue whose listed state contradicts the local one while its newest state write is `done`, and adopts only what that read says, so search lag never reverts a write just sent *Superseded 2026-12-11 (task 172):* nothing is written to Jira any more (§5.6) |
+| An imported issue is closed, reopened or edited upstream | *Added 2026-12-11 (task 172).* The local issue does not change. The poll records what it saw and raises the issue's upstream note (§5.6), which sets `attention` and emits `issue.upstream_changed`; a human or an agent dismisses it, re-pulls, or closes or reopens the issue here. A note already raised is updated, not duplicated |
+| An imported issue moves or disappears upstream | *Added 2026-12-11 (task 172).* A move the source can still read is followed silently: the remote's key, repo, number and URL are rewritten and the issue stays live. An issue the tracker no longer serves is left as it is and nothing is said; a re-pull of it fails `upstream_unreadable` and writes nothing |
+| A re-pull while the provider is switched off or unreachable | *Added 2026-12-11 (task 172).* Refused before anything is written: `source_unavailable` (`why: disabled` or `no_client`) when the provider cannot be asked, `upstream_failed` with the read's reason (`rate_limited`, `unreachable`, …) when the read fails. The issue and its note stay as they were |
+| An upgrade with write-back still queued | *Added 2026-12-11 (task 172, migration 0075).* The outbox is dropped with its rows: a pending or failed close, reopen or comment is never sent, and the local change it carried stays. The release notes name this |
 | A GitHub write's credential may not write | *Added 2026-09-15 (task 068.4).* `no_write_scope`: any HTTP 403 on a write that is not a spent rate limit — merge, close, reopen, comment, re-run, and pull-request creation, whose fallback carries it where it carried `forbidden` before. `forbidden` stays the read side's reason. A 404 stays `not_found`, though GitHub sometimes answers a missing write permission with one rather than reveal a private repository |
 | A merge GitHub would refuse | *Added 2026-09-15 (task 068.4).* `not_mergeable`: the pull request is closed or already merged (which is what refuses a double merge), a draft, conflicted, or blocked by something other than a running check. Found by the preflight read, before anything is sent; GitHub's own refusal after an `UNKNOWN` merge state maps here too, and its text reaches only the daemon log |
 | A merge blocked on running checks | *Added 2026-09-15 (task 068.4).* `checks_running`: the merge is blocked and a check on the head commit has not concluded. Nothing is sent; waiting is the fix |
