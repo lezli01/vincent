@@ -565,7 +565,7 @@ func (t *taskView) overviewActionLines(width int) []string {
 		}
 		key := "enter"
 		if a.op != "" {
-			key = opKey(a.op)
+			key = opName(a.op)
 		}
 		if key == "" {
 			continue // unbound by tui.keys: nothing to press
@@ -592,16 +592,16 @@ func (t *taskView) outcomeNextLine(width int) []string {
 		}
 	}
 	if slices.Contains(offered, apiclient.ActionFollowUp) {
-		add(opKey(keymap.FollowUp), "follow up")
+		add(opName(keymap.FollowUp), "follow up")
 	}
 	if t.pullOffered() {
 		add("P", "open a pull request")
 	}
 	if slices.Contains(offered, apiclient.ActionChat) {
-		add(opKey(keymap.Chat), "chat")
+		add(opName(keymap.Chat), "chat")
 	}
 	if slices.Contains(offered, apiclient.ActionArchive) {
-		add(opKey(keymap.Archive), "archive")
+		add(opName(keymap.Archive), "archive")
 	}
 	if len(parts) == 0 {
 		return nil

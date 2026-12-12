@@ -95,6 +95,9 @@ type (
 		// icons is `tui.icons` (task 150.8), read by the root for the same
 		// reason hyperlinks is.
 		icons string
+		// optionShortcuts is `tui.option_shortcuts` (task 174), read by the
+		// root for the same reason hyperlinks is.
+		optionShortcuts bool
 		// chat is `tui.chat` (task 170), read by the root for the same
 		// reason hyperlinks is.
 		chat apiclient.ConfigChat
@@ -553,7 +556,8 @@ func (b *board) configCmd() tea.Cmd {
 			archived: archived, board: cfg.TUI.Board,
 			laneDepth: cfg.FanOut.MaxDepth, hyperlinks: cfg.TUI.Hyperlinks, keys: cfg.TUI.Keys,
 			outputLevel: cfg.TUI.Output.Level, defaultProject: cfg.TUI.DefaultProject, tabs: cfg.TUI.Tabs, icons: cfg.TUI.Icons,
-			chat: cfg.TUI.Chat, err: err,
+			optionShortcuts: cfg.TUI.OptionShortcutsOn(),
+			chat:            cfg.TUI.Chat, err: err,
 		}
 	}
 }
@@ -2350,12 +2354,12 @@ func (b *board) emptyBody(rows []boardRow) (string, bool) {
 		}
 		return styleDim.Render("\n  " + line + "\n"), true
 	default:
-		line := "no tasks yet — press " + opKey(keymap.New) + " to create one"
+		line := "no tasks yet — press " + opName(keymap.New) + " to create one"
 		// #1082: an empty board in front of work waiting elsewhere says
 		// where it is, rather than one dim line under a header that counts it.
 		if n := b.attentionTally().elsewhere; n > 0 {
 			line += fmt.Sprintf("\n  %s %d waiting on you in other projects — %s goes to the first",
-				attentionBadge, n, opKey(keymap.NextAttention))
+				attentionBadge, n, opName(keymap.NextAttention))
 		}
 		return styleDim.Render("\n  " + line + "\n"), true
 	}

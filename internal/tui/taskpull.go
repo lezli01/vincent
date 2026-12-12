@@ -123,7 +123,7 @@ func (t *taskView) refusePull(why string) { t.status().note(why, true) }
 // the create need, so one condition covers both actions (task 069).
 func (t *taskView) openCreatePR() tea.Cmd {
 	if t.pull.Linked {
-		t.refusePull("this task already has a pull request — press " + opKey(keymap.Browser) + " to open it")
+		t.refusePull("this task already has a pull request — press " + opName(keymap.Browser) + " to open it")
 		return nil
 	}
 	if t.pull.CompareURL == "" {
@@ -177,7 +177,7 @@ func (t *taskView) pullSectionLines(width int) []string {
 			out = append(out, "", styleWarn.Render(
 				"  ⚠ could not read its current state: "+t.pull.Reason))
 		}
-		out = append(out, "", styleDim.Render("  "+opKey(keymap.Browser)+" opens it in a browser"))
+		out = append(out, "", styleDim.Render("  "+opName(keymap.Browser)+" opens it in a browser"))
 	case t.pull.Reason != "":
 		out = append(out, styleWarn.Render("  GitHub is not usable for this project: "+t.pull.Reason))
 	case t.pull.CompareURL != "":

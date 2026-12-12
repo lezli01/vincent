@@ -523,7 +523,7 @@ func (f *followUpForm) lines(width int) []string {
 		out = append(out, proseLines(styleDim, "queueing the follow-up…", width)...)
 	default:
 		out = append(out, proseLines(styleDim,
-			"enter edit · "+opKey(keymap.Editor)+" $EDITOR · ctrl+s start the follow-up · ctrl+t task details · esc leave the form", width)...)
+			"enter edit · "+opName(keymap.Editor)+" $EDITOR · ctrl+s start the follow-up · ctrl+t task details · esc leave the form", width)...)
 	}
 	return out
 }

@@ -478,12 +478,12 @@ func (t *taskView) pullHintLine() string {
 			// The row carries no footer hint; here it is named only while
 			// this task has lanes to open.
 			if len(t.lanes) > 0 {
-				hints = append(hints, opKey(keymap.Lane)+" open lane")
+				hints = append(hints, opName(keymap.Lane)+" open lane")
 			}
 			continue
 		}
 		if b.hint != "" {
-			hints = append(hints, b.hint)
+			hints = append(hints, keyText(b.hint))
 		}
 	}
 	return strings.Join(hints, " · ")

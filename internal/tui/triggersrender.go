@@ -391,7 +391,7 @@ func (v *triggersView) renderForm(width, height int) string {
 	case f.input != nil:
 		foot = append(foot, "", styleDim.Render("  enter commit · esc cancel"))
 	default:
-		foot = append(foot, "", styleDim.Render("  enter edit · "+opKey(keymap.Refresh)+" reload · esc back · "+opKey(keymap.Editor)+" $EDITOR from the list"))
+		foot = append(foot, "", styleDim.Render("  enter edit · "+opName(keymap.Refresh)+" reload · esc back · "+opName(keymap.Editor)+" $EDITOR from the list"))
 	}
 	head = truncateRows(head, max(width, 1))
 	foot = truncateRows(foot, max(width, 1))

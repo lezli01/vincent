@@ -58,7 +58,7 @@ func (d *daemonView) renderWide(width, height int) string {
 func (d *daemonView) workLines() []string {
 	var out []string
 	if d.pauseOK {
-		out = append(out, pauseStateLabel(d.pause)+styleDim.Render("   "+opKey(keymap.PauseAll)+" pause / continue all"))
+		out = append(out, pauseStateLabel(d.pause)+styleDim.Render("   "+opName(keymap.PauseAll)+" pause / continue all"))
 	}
 	if !d.infoOK {
 		return append(out, d.unavailable(d.infoErr, "work"))

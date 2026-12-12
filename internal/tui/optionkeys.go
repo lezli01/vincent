@@ -1,7 +1,9 @@
 package tui
 
 import (
+	"os"
 	"runtime"
+	"strings"
 	"sync/atomic"
 
 	tea "charm.land/bubbletea/v2"
@@ -18,10 +20,11 @@ import (
 // chord the surface in front of the user binds, the TUI says once, per run,
 // what to set and how to reach the command meanwhile.
 //
-// Requesting keyboard enhancements would not help: Bubble Tea already
-// negotiates the kitty protocol where the terminal speaks it, and whether
-// Option is a modifier or a character is the terminal's own setting either
-// way — Terminal.app does not speak the protocol at all.
+// That is the fallback. Where the terminal speaks the kitty keyboard protocol
+// the TUI asks it to report every key as an escape code with the text it
+// types (optionmode.go, task 174), and there Option+d arrives as both alt+d
+// and `∂`, whatever the terminal's own Option setting. Terminal.app does not
+// speak the protocol at all.
 //
 // #1140 widened it in three ways. The glyph table covers what #1061 left out:
 // Option+digit, Option+Shift+letter, and the dead keys (below). Detection
@@ -132,6 +135,11 @@ var optionGOOS = runtime.GOOS
 // optionNoted is whether this run has said it already.
 var optionNoted atomic.Bool
 
+// optionSymbols are characters Option types on non-US macOS layouts and no
+// common layout carries on a plain or shifted key. The US table is consulted
+// first, so what it already lists is not repeated.
+const optionSymbols = "‹›”’‚†‡•…∞≈∂∆√∫∑∏◊¬¶©®™≤≥≠÷±⁄"
+
 // optionHit is a key that arrived as an Option glyph for a bound chord.
 type optionHit struct {
 	glyph rune
@@ -150,18 +158,60 @@ func optionHitOf(msg tea.KeyPressMsg, bound func(string) bool) (optionHit, bool)
 			return optionHit{glyph: r[0], optionPress: p}, true
 		}
 	}
+	// Another layout's Option (task 174): the table above is the US one, and
+	// a terminal does not say which is in use. A symbol no common layout has
+	// on a plain key was still typed with Option, whichever chord it was. A
+	// letter was not necessarily — `ő` and `ł` are keys of their own.
+	if _, us := optionGlyphs[r[0]]; !us && strings.ContainsRune(optionSymbols, r[0]) && bound("") {
+		return optionHit{glyph: r[0]}, true
+	}
 	return optionHit{}, false
 }
 
-// note is what the TUI says for a hit.
+// note is what the TUI says for a hit. The chord is spelled `alt+` here on
+// every platform: the note is about what the terminal did not send.
 func (h optionHit) note() string {
-	palette := opKey(keymap.PaletteAlt)
+	palette := opName(keymap.PaletteAlt)
 	if palette == "" {
-		palette = "ctrl+p"
+		palette = keyText("ctrl+p")
+	}
+	if h.chord == "" {
+		return "Option typed " + string(h.glyph) + " — the terminal sends Option as a character, so the alt+ keys never arrive. " +
+			optionAdvice(os.Getenv) + "; meanwhile " + palette + " reaches every command"
 	}
 	return h.press + " typed " + string(h.glyph) + " — the terminal sends Option as a character, so " +
-		h.chord + " never arrives. Set Terminal's “Use Option as Meta key” or iTerm2's Option key to “Esc+”; meanwhile " +
+		h.chord + " never arrives. " + optionAdvice(os.Getenv) + "; meanwhile " +
 		palette + " reaches every command"
+}
+
+// optionAdvice is the setting to change in the terminal in use, read from
+// the environment it leaves (task 174 decision 4). The left Option alone is
+// suggested where the terminal tells the two apart, since the other one still
+// types the layout's own characters — `@` and `[` on many of them.
+func optionAdvice(getenv func(string) string) string {
+	if getenv("TMUX") == "" {
+		switch getenv("TERM_PROGRAM") {
+		case "Apple_Terminal":
+			return "Set Terminal's “Use Option as Meta key”"
+		case "iTerm.app":
+			return "Set iTerm2's Left Option key to “Esc+”"
+		case "ghostty":
+			return "Set macos-option-as-alt = left in Ghostty's config"
+		case "vscode":
+			return "Set terminal.integrated.macOptionIsMeta in VS Code"
+		case "WezTerm":
+			return "Set send_composed_key_when_left_alt_is_pressed = false in WezTerm's config"
+		}
+		switch getenv("TERM") {
+		case "xterm-ghostty":
+			return "Set macos-option-as-alt = left in Ghostty's config"
+		case "xterm-kitty":
+			return "Set macos_option_as_alt left in kitty's config"
+		case "alacritty":
+			return "Set window.option_as_alt = \"OnlyLeft\" in Alacritty's config"
+		}
+	}
+	return "Set Terminal's “Use Option as Meta key”, iTerm2's Option key to “Esc+”, or macos-option-as-alt in Ghostty"
 }
 
 // optionWatch is the root's half of the detection: the glyph a text field is
@@ -175,7 +225,12 @@ type optionWatch struct {
 // has the keyboard, and returns the note to say, if any. It does not check the
 // platform or whether the note was said: the caller does.
 func (w *optionWatch) observe(msg tea.KeyPressMsg, ctx bindingContext, typing bool) (string, bool) {
-	hit, isHit := optionHitOf(msg, func(chord string) bool { return contextBindsKey(ctx, chord) })
+	hit, isHit := optionHitOf(msg, func(chord string) bool {
+		if chord == "" {
+			return contextBindsAlt(ctx)
+		}
+		return contextBindsKey(ctx, chord)
+	})
 	pending := w.pending
 	w.pending = nil
 	if !typing {
@@ -199,8 +254,17 @@ func (w *optionWatch) observe(msg tea.KeyPressMsg, ctx bindingContext, typing bo
 // its own rows, a global row, or — on the board and the task workspace — a
 // task action's row.
 func contextBindsKey(ctx bindingContext, key string) bool {
+	return contextBinds(ctx, func(k string) bool { return k == key })
+}
+
+// contextBindsAlt is whether any alt chord does something on the surface ctx.
+func contextBindsAlt(ctx bindingContext) bool {
+	return contextBinds(ctx, func(k string) bool { return strings.HasPrefix(k, "alt+") })
+}
+
+func contextBinds(ctx bindingContext, match func(string) bool) bool {
 	for _, b := range registry() {
-		if b.key != key || b.unbound {
+		if b.unbound || !match(b.key) {
 			continue
 		}
 		switch {
@@ -217,7 +281,7 @@ func contextBindsKey(ctx bindingContext, key string) bool {
 // read before the key is routed, since the key may change them, and the note
 // is placed after, so the routing's own clearing of notes does not take it.
 func (m *root) watchOption(msg tea.KeyPressMsg, route func() (tea.Model, tea.Cmd)) (tea.Model, tea.Cmd) {
-	if optionGOOS != "darwin" || optionNoted.Load() || m.notice.active || m.help ||
+	if optionGOOS != "darwin" || m.fullKeys || optionNoted.Load() || m.notice.active || m.help ||
 		m.pending != nil || m.leave != nil || m.globalPause.asking || m.connScreen() {
 		return route()
 	}

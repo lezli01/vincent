@@ -595,5 +595,5 @@ func (c chatChanges) rows(row func(k, val string) string) []string {
 
 // changes is the open chat's row.
 func (v *chatView) changes() chatChanges {
-	return chatChanges{stat: v.diff.stat, key: opKey(keymap.ChatDiff)}
+	return chatChanges{stat: v.diff.stat, key: opName(keymap.ChatDiff)}
 }

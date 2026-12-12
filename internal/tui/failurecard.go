@@ -497,7 +497,7 @@ func cardActions(reason string, offered []string) []cardAction {
 		}
 		key := "enter"
 		if a.op != "" {
-			key = opKey(a.op)
+			key = opName(a.op)
 		}
 		if key == "" {
 			continue // unbound by tui.keys: nothing to press

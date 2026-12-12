@@ -1018,5 +1018,5 @@ func (v *chatsView) emptyChatsText() string {
 		}
 		return line
 	}
-	return "No chats yet. Press " + opKey(keymap.New) + " to start one."
+	return "No chats yet. Press " + opName(keymap.New) + " to start one."
 }

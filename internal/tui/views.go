@@ -225,7 +225,7 @@ type failedReloader interface {
 // a listing has said no project is registered (task 132.7). The keys come from
 // the keymap, so a rebind shows. Nothing force-navigates: the view stays.
 func noProjectsEmpty() string {
-	return "No projects registered — press " + opKey(keymap.Project) + " to add one."
+	return "No projects registered — press " + opName(keymap.Project) + " to add one."
 }
 
 // openProjectAddMsg opens the projects overview with its add form up: what

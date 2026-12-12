@@ -190,7 +190,7 @@ func (t *taskView) chatsSectionLines() []string {
 	}
 	if open := t.detail.task.OpenChatID; open != nil {
 		out = append(out, "", styleDim.Render(fmt.Sprintf(
-			"  chat #%d holds this task — %s reopens it; closing it there unlocks the task", *open, opKey(keymap.Chat))))
+			"  chat #%d holds this task — %s reopens it; closing it there unlocks the task", *open, opName(keymap.Chat))))
 	}
 	return out
 }

@@ -130,7 +130,7 @@ func (d *daemonView) identityLines() []string {
 	// that answers "is this daemon working?", so it says so either way.
 	// The dashboard says it in its Work box instead.
 	if d.pauseOK && !d.wide() {
-		out = append(out, field("work", pauseStateLabel(d.pause)+styleDim.Render("   "+opKey(keymap.PauseAll)+" pause / continue all")))
+		out = append(out, field("work", pauseStateLabel(d.pause)+styleDim.Render("   "+opName(keymap.PauseAll)+" pause / continue all")))
 	}
 	out = append(out,
 		field("listening", i.Listen),

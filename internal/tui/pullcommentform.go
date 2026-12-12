@@ -205,7 +205,7 @@ func (f *pullCommentForm) footer(width int) []string {
 	case f.editing:
 		status = "ctrl+s post · esc stop typing"
 	default:
-		status = "enter type · " + opKey(keymap.Editor) + " $EDITOR · ctrl+s post · esc discard"
+		status = "enter type · " + opName(keymap.Editor) + " $EDITOR · ctrl+s post · esc discard"
 	}
 	out := []string{""}
 	for _, line := range wrapText(status, max(width-2, 1), wrapOpts{maxLines: 3}) {

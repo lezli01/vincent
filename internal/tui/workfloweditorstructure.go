@@ -360,7 +360,7 @@ func (w *workflowsView) editorAdd() tea.Cmd {
 	e := w.editor
 	t, ok := e.listTarget()
 	if !ok {
-		e.err = opKey(keymap.Add) + " adds to a list: move to a step, a lane or a declared field first"
+		e.err = opName(keymap.Add) + " adds to a list: move to a step, a lane or a declared field first"
 		return nil
 	}
 	if t.kind != "steps" {
@@ -419,7 +419,7 @@ func (w *workflowsView) editorRemove() {
 	}
 	row := e.rows[e.cursor]
 	if row.list == "" {
-		e.err = opKey(keymap.DraftRemove) + " removes a list item: move to a step, a lane or a declared field first"
+		e.err = opName(keymap.DraftRemove) + " removes a list item: move to a step, a lane or a declared field first"
 		return
 	}
 	path := fmt.Sprintf("%s[%d]", row.list, row.index)

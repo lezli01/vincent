@@ -201,6 +201,11 @@ type root struct {
 
 	// option is the macOS Option watch's state between key presses (#1140).
 	option optionWatch
+	// fullKeys is whether the terminal reports every key with its text, so
+	// an Option chord needs no note (task 174).
+	fullKeys bool
+	// refuseFullKeys stops asking for that mode: the terminal granted half.
+	refuseFullKeys bool
 	// defaultProject is `tui.default_project` as of the latest config answer.
 	// Startup reads only the first one; a deleted selection is replaced by
 	// this one when it names a registered project (task 132 decision 46).
@@ -314,8 +319,18 @@ func (m *root) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		return m, m.broadcast(msg)
+	case tea.KeyboardEnhancementsMsg:
+		m.fullKeys = reportsOptionText(msg)
+		// Every key as a code but none with its text would leave nothing to
+		// type with: such a terminal goes back to the mode it was in.
+		m.refuseFullKeys = m.refuseFullKeys || msg.SupportsAllKeysAsEscapeCodes() && !m.fullKeys
+		return m, nil
 	case tea.KeyPressMsg:
-		return m.updateKey(msg)
+		key, ok := m.resolveKey(msg)
+		if !ok {
+			return m, nil
+		}
+		return m.updateKey(key)
 	case tea.FocusMsg, tea.BlurMsg:
 		return m, m.updateFocus(msg)
 	case stepItemMsg:
@@ -924,7 +939,7 @@ func (m *root) globalKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		// Said on the status line (task 135.10 decision 6): the toggle
 		// changes nothing visible, and native selection is the reason to
 		// press it.
-		k := opKey(keymap.Mouse)
+		k := opName(keymap.Mouse)
 		if m.mouseOn {
 			m.status.result("mouse on — "+k+" turns it off for native selection", false)
 		} else {
@@ -2346,8 +2361,8 @@ func (m *root) applyOutputLevel(msg tea.Msg) {
 }
 
 // applyIcons adopts `tui.icons` from whichever config answer arrived (task
-// 150.8), and `tui.chat` with it (task 170): both are package-level
-// preferences, so both ride the same three answers — startup, a save and a
+// 150.8), and with it `tui.chat` (task 170) and `tui.option_shortcuts` (task
+// 174): all are package-level preferences, so all ride the same three answers — startup, a save and a
 // reconnect's re-read. A failed fetch or a refused save changes nothing, for
 // applyHyperlinks' reason.
 func applyIcons(msg tea.Msg) {
@@ -2355,16 +2370,19 @@ func applyIcons(msg tea.Msg) {
 	case boardConfigMsg:
 		if msg.err == nil {
 			setIconSet(msg.icons)
+			setOptionShortcuts(msg.optionShortcuts)
 			setChatPrefs(msg.chat.StatusLine, msg.chat.Vim)
 		}
 	case daemonConfigMsg:
 		if msg.err == nil {
 			setIconSet(msg.config.TUI.Icons)
+			setOptionShortcuts(msg.config.TUI.OptionShortcutsOn())
 			setChatPrefs(msg.config.TUI.Chat.StatusLine, msg.config.TUI.Chat.Vim)
 		}
 	case configSavedMsg:
 		if msg.err == nil {
 			setIconSet(msg.cfg.TUI.Icons)
+			setOptionShortcuts(msg.cfg.TUI.OptionShortcutsOn())
 			setChatPrefs(msg.cfg.TUI.Chat.StatusLine, msg.cfg.TUI.Chat.Vim)
 		}
 	}
@@ -2729,6 +2747,7 @@ func (m *root) View() tea.View {
 		v := tea.NewView(fitHeight(m.notice.render(), m.height))
 		v.AltScreen = true
 		v.ReportFocus = true
+		v.KeyboardEnhancements = m.keyEnhancements()
 		return v
 	}
 	var b strings.Builder
@@ -2774,6 +2793,7 @@ func (m *root) View() tea.View {
 	// Focus reports gate the bell and tell the chat workspace whether an
 	// arriving turn was seen (task 165, focus.go).
 	v.ReportFocus = true
+	v.KeyboardEnhancements = m.keyEnhancements()
 	return v
 }
 
@@ -2937,9 +2957,9 @@ func (m *root) connBody() string {
 		// (task 118 decision 8).
 		// Over a hidden text field the printable keys are swallowed, so the
 		// text names the ones that still work, as the footer does.
-		palette, quit := opKey(keymap.Palette), opKey(keymap.Quit)
+		palette, quit := opName(keymap.Palette), opName(keymap.Quit)
 		if m.activeCapturesInput() {
-			palette, quit = opKey(keymap.PaletteAlt), "ctrl+c"
+			palette, quit = opName(keymap.PaletteAlt), "ctrl+c"
 		}
 		para(fmt.Sprintf("press r to retry, %s for the daemon view and its log, %s to quit",
 			palette, quit), plain)

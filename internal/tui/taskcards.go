@@ -115,7 +115,7 @@ func (t *taskView) linkedRows() []linkedRow {
 		})
 	case t.target().offersChat() && opKey(keymap.Chat) != "":
 		out = append(out, linkedRow{text: styleDim.Render(fmt.Sprintf("%-8s none · ", ic("◌")+" chat")) +
-			styleKey.Render(opKey(keymap.Chat)) + styleDim.Render(" starts one")})
+			styleKey.Render(opName(keymap.Chat)) + styleDim.Render(" starts one")})
 	}
 	if task.BranchName != "" {
 		out = append(out, linkedRow{text: cardFact(ic("⎇")+" branch", toneCyan.Render(oneLine(task.BranchName)))})

@@ -339,7 +339,7 @@ func (p *picker) renderBody() []string {
 				p.focusFrom, p.focusTo = len(out), len(out)+1
 			}
 		}
-		free := "type a value not listed… (" + opKey(keymap.FreeText) + ")"
+		free := "type a value not listed… (" + opName(keymap.FreeText) + ")"
 		p.drawn = append(p.drawn, drawnRow(free, len(p.matches)))
 		out = append(out, "    "+marker+styleDim.Render(free))
 	}

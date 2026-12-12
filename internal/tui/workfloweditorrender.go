@@ -73,8 +73,8 @@ func (w *workflowsView) renderEditor(width, height int) string {
 			undo = "u undo · "
 		}
 		foot = append(foot, "", styleDim.Render(
-			"  enter edit · "+opKey(keymap.Add)+" add · "+opKey(keymap.DraftRemove)+" remove · K/J move · "+undo+
-				opKey(keymap.Refresh)+" reload · esc back · "+opKey(keymap.Editor)+" $EDITOR from the list"))
+			"  enter edit · "+opName(keymap.Add)+" add · "+opName(keymap.DraftRemove)+" remove · K/J move · "+undo+
+				opName(keymap.Refresh)+" reload · esc back · "+opName(keymap.Editor)+" $EDITOR from the list"))
 	}
 	foot = truncateRows(foot, max(width, 1))
 	var body []string

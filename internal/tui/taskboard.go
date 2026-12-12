@@ -1194,7 +1194,7 @@ func taskPreviewActions(t apiclient.Task, inner int) []string {
 	target := taskActions{id: t.ID, state: t.State, actions: t.AvailableActions}
 	var parts []string
 	for _, o := range footerActionOps {
-		key := opKey(o.op)
+		key := opName(o.op)
 		if key == "" || !target.has(o.action) {
 			continue
 		}
@@ -1205,7 +1205,7 @@ func taskPreviewActions(t apiclient.Task, inner int) []string {
 		parts = append(parts, styleKey.Render(key)+" "+label)
 	}
 	if opKey(keymap.Chat) != "" && target.offersChat() {
-		parts = append(parts, styleKey.Render(opKey(keymap.Chat))+" chat")
+		parts = append(parts, styleKey.Render(opName(keymap.Chat))+" chat")
 	}
 	var out []string
 	line := ""

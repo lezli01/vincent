@@ -967,10 +967,10 @@ func (v *issuesView) bodyNotice(width int) []string {
 		return prose("listing "+v.project.name+"'s issues…", styleDim)
 	case len(v.issues) == 0:
 		// The keys first (#1082): the CLI is not the way out from here.
-		line := "No issues yet — " + opKey(keymap.New) + " files one"
+		line := "No issues yet — " + opName(keymap.New) + " files one"
 		if !v.showDone {
 			// The listing held open issues only, so closed ones may exist.
-			line = "No open issues — " + opKey(keymap.New) + " files one, " + opKey(keymap.Scope) + " shows the done lane"
+			line = "No open issues — " + opName(keymap.New) + " files one, " + opName(keymap.Scope) + " shows the done lane"
 		}
 		if v.syncable() {
 			line += ", " + issueSyncKey + " syncs from the project's issue source"
