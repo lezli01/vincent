@@ -50,6 +50,7 @@ func TestIssuesFilterHidingEverythingSaysSoOnce(t *testing.T) {
 // a filter is typed, and its columns do not repeat it as "none match".
 func TestIssuesEmptyProjectSaysNoIssuesOnceUnderAFilter(t *testing.T) {
 	v := issuesFixture()
+	v.showDone = true
 	v.issues = nil
 	v.filter.SetValue("zzz")
 	v.clampCursor()
@@ -59,5 +60,13 @@ func TestIssuesEmptyProjectSaysNoIssuesOnceUnderAFilter(t *testing.T) {
 	}
 	if strings.Contains(out, "none match") {
 		t.Errorf("an empty project also says none match:\n%s", out)
+	}
+	// With done hidden only open issues were listed, so the board does not
+	// claim there are none, and names the key that shows the closed ones.
+	v.showDone = false
+	out = ansi.Strip(v.render(120, 30))
+	if strings.Contains(out, "No issues yet") || !strings.Contains(out, "No open issues") ||
+		!strings.Contains(out, "s shows the done lane") {
+		t.Errorf("an empty open listing does not point at the hidden done lane:\n%s", out)
 	}
 }

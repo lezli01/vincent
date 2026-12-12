@@ -2148,13 +2148,14 @@ empty column reads "no issues".
 
 `↑` and `↓` move through a column, and `←` and `→` cross to the next column that
 has a card. `pgup`, `pgdown`, `home` and `end` stay inside the column. A terminal
-too narrow for all four columns shows the ones around your selection, with `‹`
+too narrow for every column shows the ones around your selection, with `‹`
 and `›` on the edges where more are hidden. A column taller than the screen
 counts the cards it hides, as `▲ 3  ▼ 8 more`.
 
-`s` hides the Done column, listing open issues only, and `s` again shows it. That
-choice lasts until you quit and survives a project switch. `/` filters within the
-columns and keeps them on screen, so an empty one reads "none match". A filter
+The Done column is hidden at first, so the board lists open issues only. `s`
+shows it, and `s` again hides it. With no open issue, the board says `No open
+issues` and names both `n` and `s`. The choice `s` makes lasts until you quit and
+survives a project switch. `/` filters within the columns and keeps them on screen, so an empty one reads "none match". A filter
 that matches nothing at all says so once above the board — `none match "‹filter›"
 — esc clears the filter.` — and leaves the columns blank. With no
 card to select, `enter` and `a` say so — `open: no issue selected — n files

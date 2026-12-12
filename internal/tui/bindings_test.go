@@ -1635,10 +1635,10 @@ var panelKeyProbes = map[bindingContext]map[string]func(*testing.T){
 		"s": func(t *testing.T) {
 			v := issuesFixture()
 			if _, cmd := v.updateKey(registryKey(t, "s")); cmd == nil {
-				t.Fatal("s did not re-list with the done lane hidden")
+				t.Fatal("s did not re-list with the done lane shown")
 			}
-			if v.showDone {
-				t.Fatal("s did not hide the done lane")
+			if !v.showDone {
+				t.Fatal("s did not show the done lane")
 			}
 		},
 		"R": func(t *testing.T) {

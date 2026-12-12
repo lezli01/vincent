@@ -152,28 +152,30 @@ func TestIssueScreensAgainstTheRealAPI(t *testing.T) {
 		return list.loaded && len(rows) == 1 && rows[0].issue.ID == local.ID
 	})
 
-	// The done column is on the board from the start: every state is listed,
-	// and nothing is closed. `s` hides it, back to the open listing, and `s`
-	// again shows it.
-	if got := ansi.Strip(list.render(160, 40)); !strings.Contains(got, "✓ Done") {
-		t.Errorf("the done column is not drawn:\n%s", got)
+	// The done column starts hidden: only open issues are listed. `s` shows
+	// it, listing every state, and `s` again hides it.
+	if got := ansi.Strip(list.render(160, 40)); strings.Contains(got, "✓ Done") {
+		t.Errorf("the done column is drawn by default:\n%s", got)
 	}
-	h.sendKey(keyPress("s"))
-	h.p.until(10*time.Second, "the open listing", func() bool {
-		return !list.showDone && !list.loading && len(list.issues) == 1
-	})
 	reqs := rec.matching("GET /v1/issues?")
 	if last := reqs[len(reqs)-1]; !strings.Contains(last, "state=open") {
-		t.Errorf("the listing with done hidden does not ask for open issues: %s", last)
+		t.Errorf("the default listing does not ask for open issues: %s", last)
 	}
 	h.sendKey(keyPress("s"))
 	h.p.until(10*time.Second, "the listing with done shown", func() bool {
 		return list.showDone && list.loaded && !list.loading && len(list.issues) == 1
 	})
+	if got := ansi.Strip(list.render(160, 40)); !strings.Contains(got, "✓ Done") {
+		t.Errorf("the done column is not drawn after s:\n%s", got)
+	}
 	reqs = rec.matching("GET /v1/issues?")
 	if last := reqs[len(reqs)-1]; strings.Contains(last, "state=") {
 		t.Errorf("the listing with done shown still filters by state: %s", last)
 	}
+	h.sendKey(keyPress("s"))
+	h.p.until(10*time.Second, "the open listing again", func() bool {
+		return !list.showDone && !list.loading && len(list.issues) == 1
+	})
 
 	// An issue.updated re-lists with no keypress.
 	renamed := "Crash on start (macOS)"

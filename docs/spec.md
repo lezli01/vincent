@@ -17938,6 +17938,13 @@ stream for the live tail.
    draws its own boxes, so the root does not frame it; the issue and handoff
    forms keep the root's frame. Colours are named ANSI colours (§15 Colour).
 
+   *Amended 2026-12-12 (task 150 decision 10 as amended; supersedes "`done` is
+   shown by default" above).* **`done` is hidden by default**: the listing is
+   `state=open` and three columns are drawn. `s` shows `done` as the fourth
+   column and lists every state, and `s` again hides it. While it is hidden an
+   empty listing says "No open issues" and names `s`, because closed issues may
+   exist; "No issues yet" is kept for the listing of every state.
+
    *Amended 2026-11-18 (task 150.3).* **At 150 columns and wider a preview of
    the selected issue sits right of the columns**, at 30% of the terminal and
    at most 56 columns. The list row supplies its facts; only the description

@@ -134,7 +134,7 @@ func (v *issuesView) laneLines(sec int, issues []apiclient.Issue, x, top, w, h i
 
 // emptyLaneText is what an empty column says. One message per board
 // (#1161): a project with no issues says "no issues" in every column under
-// bodyNotice's "No issues yet", filter or not, and a filter that hides every
+// bodyNotice's "No issues yet" (or "No open issues"), filter or not, and a filter that hides every
 // issue is said once above the board, leaving the columns blank. Only a
 // filter that keeps some issues elsewhere has a column say "none match".
 func (v *issuesView) emptyLaneText() string {

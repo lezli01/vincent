@@ -2789,12 +2789,14 @@ Sleep 2s
   # every lane (issue #766): two task-less ones in `open`, the blocked loop's
   # and the paused postmortem's issues in `in progress` (the first with a
   # `!`), the archived DNS rollback's in `hand-off`, and one closed as
-  # completed in `done`. All four columns are on the board from the start
-  # (task 150 decision 10), so the tape presses nothing. The list is the
+  # completed in `done`. The done column starts hidden (task 150 decision 10
+  # as amended), so the tape presses `s` to show all four. The list is the
   # screen the TUI lands on (#789), so the tape opens no palette and has no
   # ghost to repaint.
   tape tui-issues 1250 platform-infra '
 Sleep 3s
+Type "s"
+Sleep 8s
 Screenshot "'"$OUT"'/tui-issues.png"
 Sleep 2s
 '

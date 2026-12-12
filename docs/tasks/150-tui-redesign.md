@@ -45,6 +45,9 @@ workspace.
 10. **Done is a column from the start.** The accepted board shows all four
     lanes, so the listing no longer filters to open issues by default. `s` hides
     the column. This reverses task 134 decision 5's default.
+    *Amended 2026-12-12, at the author's request:* Done is hidden by default
+    again and `s` shows it, restoring task 134 decision 5's default. It is
+    still a column, the fourth, when shown.
 11. **The status bar offers the main keys only.** At most six palette-reachable
     keys show, however wide the terminal, and `+N` stands for the rest. This
     reverses task 094's rule that the width alone decides, because a long row of
