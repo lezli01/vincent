@@ -414,6 +414,12 @@ container:
 # startup only; a project that is not registered falls through to the one you
 # used last, and the TUI says so. Unset, the TUI opens on the project you used
 # last.
+#
+# option_shortcuts is about typing with Option on a Mac, in a terminal that
+# tells vincent both the key and its character (Ghostty, kitty and others).
+# true runs the shortcut an Option key is bound to even while you type, unless
+# the key types a plain ASCII character such as @, [ or $. false always types
+# the character in a text field, for a layout that writes letters with Option.
 tui:
   board:
     group_by: [issue]
@@ -425,6 +431,7 @@ tui:
   # default_project: web
   # tabs: [issues, tasks, chats]
   # icons: unicode
+  # option_shortcuts: true
 ```
 
 ## Keys
@@ -1857,6 +1864,7 @@ tui:
   # default_project: web
   tabs: [issues, tasks, chats]
   icons: unicode
+  option_shortcuts: true
 ```
 
 The one section the daemon does not act on. It validates it, hot-reloads it with
@@ -2085,6 +2093,29 @@ the cards and the side panes. Text you or an agent wrote is never changed.
 The key is new in this version. A daemon older than it refuses a `config.yaml` that
 sets it — unknown keys are an error — so leave it out if you run an older daemon
 against the same config directory.
+
+#### `tui.option_shortcuts`
+
+What an Option key does on a Mac while you are typing, when it is both a
+shortcut and a character. Option+d is `⌥D`, the chat's diff, and it also types
+`∂`.
+
+| Value | In a text field |
+|---|---|
+| `true` (default) | A plain ASCII character (`@`, `[`, `$`, `;`) is typed. Any other character gives way to the shortcut on that key, if there is one |
+| `false` | Every Option character is typed. For a layout that writes letters with Option, such as Polish `ą` |
+
+Outside a text field the shortcut always runs. The setting only matters in a
+terminal that reports both the key and its character; see
+[Option keys on a Mac](../guides/tui.md#option-keys-on-a-mac).
+
+Saving it in the TUI's config editor applies it at once; a change made anywhere
+else reaches a running TUI the next time it reads the config, like
+`tui.hyperlinks`.
+
+The key is new in this version. A daemon older than it refuses a `config.yaml`
+that sets it, so leave it out if you run an older daemon against the same config
+directory.
 
 #### `tui.chat`
 
