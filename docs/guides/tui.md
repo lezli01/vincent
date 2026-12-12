@@ -1251,6 +1251,11 @@ The spawn is an ordinary `▸` tool call. A subagent launched in the background
 has the outcome `✓ started in background`, and its completion line comes later,
 whenever it finishes.
 
+A background shell command ends the same way, with a line of its own beside the
+agent's: `✓ completed · <its title>`. What a chat is running *now* is listed
+above its composer — see
+[Watching what a chat is running](#watching-what-a-chat-is-running).
+
 A subagent's internals show **one level quieter** than the agent's own:
 
 | Level | What a subagent shows |
@@ -3190,6 +3195,7 @@ periodic repaint.
 | `alt+shift+g` | Jump to the live end and follow it again — clears `↓ N new`. That is `alt+G` as you type it; the terminal reports it as `alt+shift+g` |
 | `ctrl+f` | Search the conversation: the conversation takes the keyboard with a search line open — see [Searching a chat](#searching-a-chat) |
 | `alt+o` | Move the keyboard into the conversation, with no search — see [Searching a chat](#searching-a-chat) |
+| `alt+j` | Move the keyboard into the list of running subagents and commands above the composer — see [Watching what a chat is running](#watching-what-a-chat-is-running) (rebindable as `running_work`) |
 | `ctrl+g` | Write the message in `$EDITOR`. What you save comes back into the composer, unsent; an emptied or untouched file leaves the draft as it was. While `↑` has a queued message in the composer, this edits that message (rebindable as `compose_editor`) |
 | `alt+v` | Open the whole conversation as Markdown in `$EDITOR`, read-only — the file is deleted when the editor exits (rebindable as `chat_markdown`; also in the palette) |
 | `alt+d` | Show the chat's diff where the conversation is, to [review it hunk by hunk](#reviewing-a-chats-diff); `esc` comes back with the draft untouched (rebindable as `chat_diff`; also in the palette) |
@@ -3217,6 +3223,68 @@ stays usable while the queue is paused: a new message starts a turn as usual.
 Archiving, closing or handing off the chat discards its queue, and the
 confirmation — or the hand-off form's submit row — says how many queued
 messages will be discarded.
+
+### Watching what a chat is running
+
+While a turn runs, the subagents and shell commands the agent started are
+listed under the spinner, right above the composer, one row each:
+
+- what it is — a subagent's type and description, or the command's text;
+- the last tool a subagent used, when the agent reports it;
+- `blocking`, when the agent waits for it, or `background`, when it does not;
+- how long it has been running.
+
+Four rows are drawn, then `+N more`. A row goes away when its work ends. File
+reads, edits and searches are not listed, and neither is a command a subagent
+runs: that is part of the subagent's row. A command the agent waits for gets a
+row only after it has run for a second, so that quick ones do not make the
+conversation jump.
+
+When the agent has given its answer and the turn is only held open for
+background work, the spinner says `waiting on 2 background tasks` instead of
+`working`, and the chat's card on the chats board says `waiting · 2
+background`. The turn goes on by itself when they finish.
+
+`alt+j` — the line above the list names it — moves the keyboard into the list:
+
+| Key | Does |
+|---|---|
+| `↑` / `↓` (`k` / `j`) | Move between the running subagents and commands |
+| `enter` | Show the selected one whole, in place of the conversation |
+| `x` | Stop the selected background task — asks `y`/`n` first; the turn goes on |
+| `esc` / `alt+j` | Give the keyboard back to the composer; everything keeps running |
+
+Clicking a row opens it too. **The details** replace the conversation, as the
+diff does, and your draft stays visible under them. For a subagent they are its
+status, time, tool uses and tokens, the prompt it was given, what it is doing
+now, and its full report. For a command they are the whole command, its status,
+time and exit code, and what it printed — the last 64 KiB of it. They refresh
+every two seconds while the work runs, and stay open on the final state when it
+ends.
+
+The same details open from the conversation, for work that has already ended:
+put the line cursor (`alt+o`) on a subagent or a command — its line carries a
+`›` — and press `enter`, or click it.
+
+| Key | Does |
+|---|---|
+| `↑` / `↓` (`k` / `j`), `pgup` / `pgdown` | Scroll |
+| `g` / `G` | Jump to the start, or to the end and follow it |
+| `ctrl+r` | How much of the subagent's activity to show |
+| `x` | Stop this background task — asks first |
+| `esc` | Back to where you opened it from |
+
+What you see depends on what the agent reports:
+
+| Agent | Subagents | Background commands | Output while a command runs | Stop one task |
+|---|---|---|---|---|
+| Claude Code | yes, with progress | yes | background commands only | background work only |
+| GitHub Copilot | yes | no | no | no |
+| Codex, Cursor | no | no | no | no |
+
+Every agent's blocking commands are listed. Work the agent is waiting for
+cannot be stopped alone on any of them: `ctrl+x` stops the whole turn. Work
+still running when a turn ends is shown as `stopped`.
 
 ### Drafts, stash and prompt history
 
@@ -3413,7 +3481,7 @@ With the conversation holding the keyboard:
 | Key | Does |
 |---|---|
 | `j` / `k` (`↓` / `↑`) | Move the line cursor |
-| `enter` | Expand or fold the tool call or shell card under the cursor — a call draws as at verbose, a card shows its whole output; the level stays |
+| `enter` | On a subagent or a shell command the agent ran (marked `›`): [show it whole](#watching-what-a-chat-is-running). On any other tool call or a shell card: expand or fold it — a call draws as at verbose, a card shows its whole output; the level stays |
 | `a` | Attach the finished shell command under the cursor to your next prompt, or take the mark off (a command already sent stays sent) |
 | `/` | Open the search line again |
 | `n` / `N` | The next or previous match; both wrap |
@@ -3426,7 +3494,7 @@ With the conversation holding the keyboard:
 `esc` peels one layer at a time — the search line, then the conversation
 focus — and never leaves the chat from here. Folded tool calls show `▸` and an
 expanded one `▾`; clicking a tool call's line focuses the conversation and
-toggles it. Which calls you expanded is remembered per chat until you quit the
+toggles it — or, on a subagent or a command, opens its details. Which calls you expanded is remembered per chat until you quit the
 TUI, across switching to another chat and back.
 
 **`tab` lists the skills this chat's agent can run.** The list is drawn just
@@ -4365,7 +4433,7 @@ Setting an operation to its own default changes nothing.
 
 ### The operations
 
-The first forty-eight are the operations screens share, the next twelve are the
+The first forty-nine are the operations screens share, the next twelve are the
 [task actions](#the-action-bar), and the last eleven are the global keys.
 
 | Operation | Default | Does |
@@ -4402,6 +4470,7 @@ The first forty-eight are the operations screens share, the next twelve are the
 | `chat_markdown` | `alt+v` | Open the whole conversation as Markdown in `$EDITOR`, read-only |
 | `chat_diff` | `alt+d` | Show the chat's diff in place of the conversation, to review it hunk by hunk. See [Reviewing a chat's diff](#reviewing-a-chats-diff) |
 | `conversation` | `alt+o` | Move the keyboard from a chat's composer into its conversation, and back. See [Searching a chat](#searching-a-chat) |
+| `running_work` | `alt+j` | Move the keyboard from a chat's composer into its running subagents and commands, and back. See [Watching what a chat is running](#watching-what-a-chat-is-running) |
 | `shell_command` | `alt+x` | Run a shell command in the chat's directory, drawn as a card in the conversation. See [Shell commands, images and vim in a chat](#shell-commands-images-and-vim-in-a-chat) |
 | `quick_copy` | `alt+y` | Copy the newest code block in a chat or a task's output; again, the one before it |
 | `rewind` | `alt+z` | Open the chat's turn picker, to rewind its code, its conversation or both to before a turn, or to fork a new chat from one |

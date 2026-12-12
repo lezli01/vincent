@@ -541,6 +541,9 @@ func (v *chatView) updateConversationKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "}":
 		v.jumpPrompt(1)
 	case "enter":
+		if cmd, ok := v.openCallAt(v.cursor); ok {
+			return cmd
+		}
 		v.toggleCallAt(v.cursor)
 	case "a":
 		// A shell run's card (task 170): attach it to the next prompt.
@@ -766,6 +769,9 @@ func (v *chatView) updateRelease() tea.Cmd {
 	}
 	v.focusConversation()
 	v.cursor = y
+	if cmd, ok := v.openCallAt(y); ok {
+		return cmd
+	}
 	v.toggleCallAt(y)
 	return v.fetchVisibleTranscripts()
 }
@@ -775,6 +781,9 @@ func (v *chatView) updateRelease() tea.Cmd {
 // [edgeX0, edgeX1) that `↓ N new` is drawn on, edgeY -1 when it is not drawn.
 type chatConvHit struct {
 	x0, x1, y0, rows, edgeY, edgeX0, edgeX1 int
+	// workY is the first row of the running-work strip (task 175), -1 when
+	// it is not drawn.
+	workY int
 }
 
 // shift moves a hit recorded against its content's origin to (dx, dy).
@@ -786,6 +795,9 @@ func (h chatConvHit) shift(dx, dy int) chatConvHit {
 	h.edgeX1 += dx
 	if h.edgeY >= 0 {
 		h.edgeY += dy
+	}
+	if h.workY >= 0 {
+		h.workY += dy
 	}
 	return h
 }

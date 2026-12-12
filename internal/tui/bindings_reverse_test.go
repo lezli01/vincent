@@ -96,6 +96,24 @@ var reverseFixtures = []reverseFixture{
 			snap:  func() string { return v.render(100, 12) + "\x00" + shownResult(v.status()) },
 		}
 	}},
+	{name: "chat running work", ctx: ctxChatWork, build: func(t *testing.T) keySurface {
+		v := chatWorkFixture(t)
+		v.updateKey(synthKey(opKey("running_work")))
+		// Off the first row, so a move either way shows.
+		v.updateKey(synthKey("down"))
+		return keySurface{
+			press: func(msg tea.KeyPressMsg) tea.Cmd { _, cmd := v.updateKey(msg); return cmd },
+			snap:  func() string { return v.render(100, 30) + "\x00" + shownResult(v.status()) },
+		}
+	}},
+	{name: "chat call details", ctx: ctxChatCall, build: func(t *testing.T) keySurface {
+		v := chatCallFixture(t)
+		v.updateKey(synthKey("pgup"))
+		return keySurface{
+			press: func(msg tea.KeyPressMsg) tea.Cmd { _, cmd := v.updateKey(msg); return cmd },
+			snap:  func() string { return v.render(100, 30) + v.level.get().String() + "\x00" + shownResult(v.status()) },
+		}
+	}},
 	// #1212: the task Diff had no fixture, which is how its paging row and
 	// the guide came to name different keys.
 	{name: "task diff", ctx: ctxDiff, actions: true, build: func(t *testing.T) keySurface {
@@ -153,6 +171,8 @@ var keyAliases = map[bindingContext]map[string]string{
 		"shift+left": "shift+right",
 		"alt+up":     "alt+down",
 	},
+	ctxChatWork: {"up": "down", "j": "down", "k": "down"},
+	ctxChatCall: {"up": "down", "j": "down", "k": "down", "pgup": "pgdown", "g": "G"},
 	ctxDiff: {
 		"up": "down", "j": "down", "k": "down",
 		"[":     "]",

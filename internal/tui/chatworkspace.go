@@ -478,7 +478,8 @@ func (v *chatsView) chatCard(c apiclient.Chat, selected bool, w int) []string {
 		body = append(body, styleDim.Render(ansi.Truncate(ic("⑂ ")+fork, inner, "…")))
 	}
 	status, style := chatCardStatus(c, v.frame)
-	if c.TurnCount > 0 {
+	if c.TurnCount > 0 && c.WaitingOn == 0 {
+		// A waiting card's line is full at the narrowest card width.
 		status += " · " + plural(c.TurnCount, "turn", "turns")
 	}
 	body = append(body, padBetweenCells(style.Render(status), toneCyan.Render(chatLinkMark(c)), inner))
@@ -500,6 +501,10 @@ func chatCardStatus(c apiclient.Chat, frame int) (string, lipgloss.Style) {
 	case "awaiting_input":
 		return attentionBadge + " has a question", styleWarn.Bold(true)
 	case "running":
+		if c.WaitingOn > 0 {
+			// The agent has answered; background work holds the turn (task 175).
+			return fmt.Sprintf("%s%d background", ic("▶ waiting · "), c.WaitingOn), toneCyan
+		}
 		return ic("▶ working ") + spinnerFrame(frame), toneCyan
 	case "idle":
 		return ic("○ idle"), styleDim
@@ -847,7 +852,10 @@ func (v *chatView) updateClick(msg tea.MouseClickMsg) tea.Cmd {
 		return nil
 	}
 	// The conversation's click targets are not on screen under the diff.
-	if !v.diff.open {
+	if cmd, ok := v.workClick(msg); ok {
+		return cmd
+	}
+	if !v.diff.open && !v.work.call.open {
 		if cmd, ok := v.updateConvClick(msg); ok {
 			return tea.Batch(cmd, v.fetchVisibleTranscripts())
 		}

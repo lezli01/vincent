@@ -105,6 +105,11 @@ const (
 	// alt+o for "over there" since #1157: alt+i's Option+i is a dead key on
 	// macOS, which then accents the next vowel typed.
 	Conversation Op = "conversation"
+	// RunningWork moves the keyboard from a chat's composer into the strip of
+	// running subagents and commands, and back (task 175). alt+j: free on
+	// the chat surface, and Option+j types ∆ at once on macOS, so it is not a
+	// dead key.
+	RunningWork Op = "running_work"
 	// Stash sets the composer's draft aside in the chat's one stash slot, or
 	// pops the stash back into an empty composer (task 164 decision 2).
 	// alt+s, not ctrl+s: that is Steer, which task 156 decision 5 keeps.
@@ -344,6 +349,10 @@ var catalog = []Info{
 	// conversation it goes back.
 	{Op: Conversation, Default: "alt+o", Meaning: "move the keyboard into the chat's conversation, or back to the composer", Kind: KindTerm, Surfaces: []Surface{
 		"chat", "chat conversation",
+	}, Typing: true},
+	// Typing too, for Conversation's reason (task 175).
+	{Op: RunningWork, Default: "alt+j", Meaning: "move the keyboard into the chat's running subagents and commands, or back to the composer", Kind: KindTerm, Surfaces: []Surface{
+		"chat", "chat work",
 	}, Typing: true},
 	// Typing for the same reason: the shell prompt is opened from the
 	// composer (task 170).
