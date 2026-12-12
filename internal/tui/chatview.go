@@ -320,6 +320,11 @@ type chatView struct {
 	newLines  int
 	grew      bool
 	convHit   chatConvHit
+	// sel is the selection being dragged over the conversation, or the last
+	// one made (task 173).
+	sel textSel
+	// quick is the alt+y walk over the conversation's code blocks.
+	quick quickCopy
 
 	// diff is the chat's diff pane (task 169, chatdiff.go): while it is
 	// open it is drawn where the conversation is and holds the keyboard.
@@ -656,6 +661,7 @@ func (v *chatView) updateMsg(msg tea.Msg) (panel, tea.Cmd) {
 		return v, nil
 	case openChatMsg:
 		v.back = msg.back
+		v.sel.clear()
 		cmd := v.open(msg.id)
 		v.restoreDraft(msg.draft, msg.note)
 		return v, cmd
@@ -694,6 +700,9 @@ func (v *chatView) updateMsg(msg tea.Msg) (panel, tea.Cmd) {
 		return v, nil
 	case tea.BlurMsg:
 		v.blurred = true
+		if v.sel.dragging {
+			v.sel.clear() // the button may come up in another window
+		}
 		return v, nil
 	case chatSwitchListMsg:
 		return v, v.applySwitchList(msg)
@@ -702,6 +711,11 @@ func (v *chatView) updateMsg(msg tea.Msg) (panel, tea.Cmd) {
 		return v, nil
 	case chatShellRunsMsg:
 		return v, v.applyShellRuns(msg)
+	case chatShellFillMsg:
+		if msg.chatID == v.chatID {
+			v.fillShell(msg.command)
+		}
+		return v, nil
 	case chatShellStartedMsg:
 		return v, v.applyShellStarted(msg)
 	case chatShellOutputMsg:
@@ -731,6 +745,7 @@ func (v *chatView) updateMsg(msg tea.Msg) (panel, tea.Cmd) {
 		// Another view took over — the palette, a key that left, a switch
 		// (review F3). The draft is saved now: a debounce tick still pending
 		// would be delivered to that view and dropped.
+		v.sel.clear()
 		return v, v.leaveDraft()
 	case chatDraftTickMsg:
 		return v, v.applyDraftTick(msg)
@@ -809,8 +824,21 @@ func (v *chatView) updateMsg(msg tea.Msg) (panel, tea.Cmd) {
 		v.ticking = false
 		v.frame++
 		return v, nil
+	case tea.MouseMotionMsg:
+		return v, v.updateMotion(msg)
+	case tea.MouseReleaseMsg:
+		return v, v.updateRelease()
+	case selScrollMsg:
+		if msg.sel != &v.sel {
+			return v, nil
+		}
+		return v, v.updateSelScroll()
 	case tea.KeyPressMsg:
 		v.landSeq = 0
+		v.sel.clear()
+		if msg.String() != opKey(keymap.QuickCopy) {
+			v.quick.reset()
+		}
 		return v.updateKey(msg)
 	case tea.MouseWheelMsg:
 		v.landSeq = 0
@@ -1480,6 +1508,9 @@ func (v *chatView) updateKey(msg tea.KeyPressMsg) (panel, tea.Cmd) {
 		v.openRewindPicker(false)
 		return v, nil
 	}
+	if cmd, ok := v.quickCopyKey(msg); ok {
+		return v, cmd
+	}
 	if key := opKey(keymap.ShellCommand); key != "" && msg.String() == key {
 		v.openShellPrompt()
 		return v, nil
@@ -1570,7 +1601,7 @@ func (v *chatView) updateKey(msg tea.KeyPressMsg) (panel, tea.Cmd) {
 		v.bodyDirty = true
 		return v, nil
 	case copyPickKey:
-		return v, openCopyPicker(v.copyDocs(), v.resolveDoc)
+		return v, v.openCopyPickerCmd()
 	case linkPickKey:
 		return v, openLinkPicker(v.copyDocs(), v.resolveDoc)
 	case "pgup":

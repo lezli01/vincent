@@ -506,6 +506,9 @@ func (v *chatView) rebuildBody() {
 // every key: one it has no meaning for is spent here rather than typed into
 // a draft the reader cannot see being typed into.
 func (v *chatView) updateConversationKey(msg tea.KeyPressMsg) tea.Cmd {
+	if cmd, ok := v.quickCopyKey(msg); ok {
+		return cmd
+	}
 	switch msg.String() {
 	case "esc", "i", opKey(keymap.Conversation):
 		v.focusComposer()
@@ -614,7 +617,7 @@ func (v *chatView) decorate(lines []string) []string {
 	out := make([]string, len(lines))
 	copy(out, lines)
 	for y, l := range out {
-		if q != "" {
+		if q != "" && anchorAt(v.anchors, y).sel.kind != lineCodeHead {
 			style := chatMatchStyle
 			if y == cur {
 				style = chatMatchCurrentStyle
@@ -694,32 +697,77 @@ func recordSearchText(rec apiclient.TranscriptRecord) string {
 	return strings.Join(parts, "\x00")
 }
 
-// updateConvClick is a click in the conversation pane: on a tool call's line
-// it focuses the conversation and toggles that call, and on the bottom edge
-// while `↓ N new` shows it follows again.
-func (v *chatView) updateConvClick(msg tea.MouseClickMsg) bool {
+// updateConvClick is a press in the conversation pane: on the bottom edge
+// while `↓ N new` shows it follows again, on a code block's label it does what
+// the label says, and anywhere else it starts a selection (task 173). What a
+// click on a tool call's line does waits for the button to come up, since
+// until then it may be the start of a drag.
+func (v *chatView) updateConvClick(msg tea.MouseClickMsg) (tea.Cmd, bool) {
 	h := v.convHit
+	v.sel.clear()
 	if msg.Button != tea.MouseLeft {
-		return false
+		return nil, false
 	}
 	if msg.Y == h.edgeY && msg.X >= h.edgeX0 && msg.X < h.edgeX1 && v.newLines > 0 && !v.following {
 		v.follow()
-		return true
+		return nil, true
 	}
 	if msg.X < h.x0 || msg.X >= h.x1 {
-		return false
+		return nil, false
 	}
 	if msg.Y < h.y0 || msg.Y >= h.y0+h.rows {
-		return false
+		return nil, false
 	}
-	y := v.vp.YOffset() + msg.Y - h.y0
+	row, col := msg.Y-h.y0, msg.X-h.x0
+	y := v.vp.YOffset() + row
+	a := anchorAt(v.anchors, y)
+	if y < len(v.lines) {
+		if label := codeLabelAt(v.lines[y], a.sel, col); label != "" {
+			return v.codeLabelCmd(label, a), true
+		}
+	}
+	v.sel.press(v.selPane(), row, col, v.now(), a.call != "" || a.shell != 0)
+	return nil, true
+}
+
+// selPane is the conversation as a selection reads it.
+func (v *chatView) selPane() selPane {
+	return selPane{lines: v.lines, anchors: v.anchors, vp: &v.vp}
+}
+
+// updateMotion extends a selection to the pointer.
+func (v *chatView) updateMotion(msg tea.MouseMotionMsg) tea.Cmd {
+	return v.sel.motion(v.selPane(), msg.Y-v.convHit.y0, msg.X-v.convHit.x0)
+}
+
+// updateSelScroll is one scroll of a drag held past the pane's edge.
+func (v *chatView) updateSelScroll() tea.Cmd {
+	cmd := v.sel.scroll(v.selPane())
+	if cmd != nil {
+		v.syncFollowToViewport()
+	}
+	return tea.Batch(cmd, v.fetchVisibleTranscripts())
+}
+
+// updateRelease is the button coming up: a selection is copied, and a press
+// that never moved is a click, which folds or unfolds the tool call or the
+// shell card it is on.
+func (v *chatView) updateRelease() tea.Cmd {
+	text, click := v.sel.release(v.selPane())
+	if text != "" {
+		return writeClipboardCmd("selection", text)
+	}
+	if !click {
+		return nil
+	}
+	y := v.sel.from.line
 	if a := anchorAt(v.anchors, y); a.call == "" && a.shell == 0 {
-		return false
+		return nil
 	}
 	v.focusConversation()
 	v.cursor = y
 	v.toggleCallAt(y)
-	return true
+	return v.fetchVisibleTranscripts()
 }
 
 // chatConvHit is where the conversation is on screen, recorded at render:

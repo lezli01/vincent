@@ -269,7 +269,8 @@ func TestChatAndTaskPaneRenderMarkdownIdentically(t *testing.T) {
 			d.width = width
 			d.level.set(level)
 			d.records = recs
-			pane := strings.Join(plainLines(d.outputLines()), "\n")
+			drawn, _ := d.outputLinesAt(codeLabels{copy: true})
+			pane := strings.Join(plainLines(drawn), "\n")
 
 			v := chatViewFixture()
 			v.level.set(level)

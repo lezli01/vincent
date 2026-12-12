@@ -38,6 +38,12 @@ const promptCardMinW = 16
 // is styled afterwards (task 050 decision 8, v0 T4.16): no break can land
 // inside an escape sequence and no measurement ever sees one.
 func promptCardLines(prompt, age string, width int) []string {
+	return unmarkLines(promptCardMarked(prompt, age, width))
+}
+
+// promptCardMarked is promptCardLines with each line marked for a selection
+// (linesel.go): the card's border and padding are not what the human wrote.
+func promptCardMarked(prompt, age string, width int) []string {
 	if width <= 0 {
 		return nil
 	}
@@ -51,10 +57,22 @@ func promptCardLines(prompt, age string, width int) []string {
 		if cols(para) <= inner {
 			// An empty line stays an empty line: a blank between paragraphs
 			// is how the human spaced what they wrote.
-			wrapped = append(wrapped, para)
+			wrapped = append(wrapped, markLine(lineNew, 0, cols(para), para))
 			continue
 		}
-		wrapped = append(wrapped, strings.Split(ansi.Wrap(para, inner, "-"), "\n")...)
+		rest, kind := para, lineNew
+		for _, l := range strings.Split(ansi.Wrap(para, inner, "-"), "\n") {
+			wrapped = append(wrapped, markLine(kind, 0, cols(l), l))
+			// What the wrap dropped between two lines is the space it broke
+			// at, and it drops nothing where it cut a word.
+			rest = strings.TrimPrefix(rest, l)
+			next := strings.TrimLeft(rest, " ")
+			kind = lineTight
+			if next != rest {
+				kind = lineSpaced
+			}
+			rest = next
+		}
 	}
 
 	// Shrink to fit: the card is as wide as its widest line, not as wide as it
@@ -72,6 +90,9 @@ func promptCardLines(prompt, age string, width int) []string {
 	pad := strings.Repeat(" ", width-cardW)
 	for i, line := range card {
 		card[i] = pad + line
+		if i == 0 || i == len(card)-1 {
+			card[i] = markLine(lineChrome, 0, 0, card[i])
+		}
 	}
 	return card
 }

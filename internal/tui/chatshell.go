@@ -10,12 +10,14 @@ import (
 
 	"github.com/lezli01/vincent/internal/apiclient"
 	"github.com/lezli01/vincent/internal/chatstate"
+	"github.com/lezli01/vincent/internal/keymap"
 )
 
 // Shell passthrough in the chat workspace (task 170).
 //
-// The `shell_command` operation opens a one-line prompt over the composer;
-// enter hands the line to POST /v1/chats/{id}/shell, which runs it in the
+// The `shell_command` operation opens a prompt over the composer — one line
+// until it is given more (task 173), by ctrl+j, a paste or a proposed command;
+// enter hands it to POST /v1/chats/{id}/shell, which runs it in the
 // chat's directory. Every run the daemon holds is drawn as a card in the
 // conversation, after the turn that was the newest when it started, and the
 // conversation's own cursor is how a card is picked: enter folds or unfolds
@@ -39,7 +41,7 @@ const chatShellChangedEvent = "chat.shell_changed"
 
 // chatShellState is the view's half of the feature.
 type chatShellState struct {
-	// prompt is the one-line prompt on screen, and buf what is typed in it.
+	// prompt is the prompt on screen, and buf what is typed in it.
 	prompt bool
 	buf    lineEdit
 	// recall is how far back ↑ has walked the commands already run (#1078),
@@ -175,6 +177,28 @@ func (v *chatView) openShellPrompt() {
 	v.shell.recall, v.shell.draft = 0, ""
 }
 
+// fillShell opens the prompt with a proposed command in it (task 173). It
+// stops there: reading it and pressing enter are the human's.
+func (v *chatView) fillShell(code string) {
+	v.openShellPrompt()
+	if v.shell.prompt {
+		v.pasteShell(runnableText(code))
+	}
+}
+
+// quickCopyKey is the key that copies the newest code block (task 173).
+func (v *chatView) quickCopyKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
+	key := opKey(keymap.QuickCopy)
+	if key == "" || msg.String() != key {
+		return nil, false
+	}
+	cmd, note := v.quick.step(v.copyDocs, key)
+	if note != "" {
+		v.status().note(note, false)
+	}
+	return cmd, true
+}
+
 // updateShellPromptKey is the prompt's keyboard. It owns every key, as the
 // search line does: a printable one types, enter runs, esc closes.
 func (v *chatView) updateShellPromptKey(msg tea.KeyPressMsg) tea.Cmd {
@@ -191,11 +215,19 @@ func (v *chatView) updateShellPromptKey(msg tea.KeyPressMsg) tea.Cmd {
 		v.shell.prompt = false
 		v.shell.buf.Set("")
 		return v.runShellCmd(command)
+	case "ctrl+j", "shift+enter", "alt+enter":
+		v.shell.buf.Insert("\n")
+		return nil
 	case "up":
-		v.recallShell(1)
+		// Between the prompt's lines first; past the first one, history.
+		if !v.shell.buf.moveLine(-1) {
+			v.recallShell(1)
+		}
 		return nil
 	case "down":
-		v.recallShell(-1)
+		if !v.shell.buf.moveLine(1) {
+			v.recallShell(-1)
+		}
 		return nil
 	case "ctrl+c":
 		return nil
@@ -230,17 +262,20 @@ func (v *chatView) recallShell(delta int) {
 	v.shell.buf.Set(past[at-1])
 }
 
-// pasteShell is a paste while the prompt is up: one line of it, because the
-// prompt is one line and a newline would otherwise be a second command the
-// human never saw.
+// pasteShell is a paste while the prompt is up. Its line breaks are kept:
+// the prompt draws every line it holds, or says how many it has no room for,
+// so a second command is never one the human did not see (task 173; before
+// it the prompt was one line and they became spaces). Breaks around the text
+// are dropped — a copied line often brings one.
 //
-// The prompt is one line drawn raw, so line breaks and tabs become spaces
-// and every other control character and escape sequence is dropped (review
-// F9): a pasted ESC would otherwise reach the terminal and throw off the
-// width the prompt is truncated to.
+// The lines are drawn raw, so a tab becomes spaces and every other control
+// character and escape sequence is dropped (review F9): a pasted ESC would
+// otherwise reach the terminal and throw off the width the prompt is
+// truncated to.
 func (v *chatView) pasteShell(text string) {
-	text = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(text)
-	v.shell.buf.Insert(strings.ReplaceAll(sanitizeText(text), "\t", " "))
+	text = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(text)
+	text = strings.Trim(sanitizeText(text), "\n")
+	v.shell.buf.Insert(strings.ReplaceAll(text, "\t", "    "))
 }
 
 func (v *chatView) runShellCmd(command string) tea.Cmd {
@@ -384,7 +419,7 @@ func (v *chatView) shellPlacement() map[int][]apiclient.ChatShellRun {
 // folded past chatShellFold lines unless the card is expanded.
 func (v *chatView) shellCardLines(r apiclient.ChatShellRun, width int) []string {
 	w := max(width-4, 1)
-	lines := []string{" " + ansi.Truncate(styleKey.Render("$ ")+oneLine(r.Command), max(width-1, 1), "…")}
+	lines := []string{markLine(lineNew, 3, -1, " "+ansi.Truncate(styleKey.Render("$ ")+oneLine(r.Command), max(width-1, 1), "…"))}
 	status := chatShellStatus(r)
 	if note := chatShellMark(r); note != "" {
 		status += styleDim.Render(" · " + note)
@@ -409,7 +444,7 @@ func (v *chatView) shellCardLines(r apiclient.ChatShellRun, width int) []string 
 	}
 	for _, l := range shown {
 		l = strings.ReplaceAll(shellOutputLine(l), "\t", "    ")
-		lines = append(lines, "   "+styleDim.Render("│ ")+ansi.Truncate(l, w-2, "…"))
+		lines = append(lines, markLine(lineNew, 5, -1, "   "+styleDim.Render("│ ")+ansi.Truncate(l, w-2, "…")))
 	}
 	if folded {
 		hint := "… " + plural(len(rows)-chatShellFold, "more line", "more lines")
@@ -468,7 +503,40 @@ func chatShellMark(r apiclient.ChatShellRun) string {
 	return ""
 }
 
-// shellPromptLine is the prompt as drawn over the composer.
+// shellPromptRows is how many lines of a command the prompt draws.
+const shellPromptRows = 8
+
+// shellPromptLines is the prompt as drawn over the composer: every line of
+// the command, or the ones around the cursor and a count of the rest.
+func (v *chatView) shellPromptLines(width, rows int) []string {
+	lines, at, pos := v.shell.buf.split()
+	if len(lines) == 1 {
+		return []string{v.shellPromptLine(width)}
+	}
+	rows = min(max(rows, 1), shellPromptRows)
+	first := min(max(at-rows/2, 0), max(len(lines)-rows, 0))
+	last := min(first+rows, len(lines))
+	out := make([]string, 0, last-first+1)
+	for i := first; i < last; i++ {
+		prefix := styleDim.Render("> ")
+		if i == 0 {
+			prefix = styleKey.Render("$ ")
+		}
+		if i != at {
+			out = append(out, ansi.Truncate(prefix+lines[i], width, "…"))
+			continue
+		}
+		line := lineEdit{r: []rune(lines[i]), pos: pos}
+		out = append(out, lineField(prefix, &line, "", width))
+	}
+	hint := "enter run all " + plural(len(lines), "line", "lines") + " · ctrl+j newline · esc cancel"
+	if hidden := len(lines) - (last - first); hidden > 0 {
+		hint = plural(hidden, "more line", "more lines") + " not shown (↑/↓) · " + hint
+	}
+	return append(out, ansi.Truncate(styleDim.Render(hint), width, "…"))
+}
+
+// shellPromptLine is the prompt while it holds one line.
 func (v *chatView) shellPromptLine(width int) string {
 	return lineField(styleKey.Render("$ "), &v.shell.buf, "  enter run · esc cancel", width)
 }

@@ -91,6 +91,9 @@ type root struct {
 	// readerResolve re-reads a picked row's document from the view that
 	// offered it, and is nil while no picker is up.
 	readerResolve func(seq int64) (string, bool)
+	// readerRun puts a picked code row in the chat's shell prompt, nil where
+	// the picker's view has none (task 173).
+	readerRun func(text string) tea.Cmd
 	// linkPick is the task 112 link picker, open when non-nil, and routed
 	// exactly like reader: the three popups are never open together, because
 	// whichever is up owns every key that would raise another.
@@ -475,9 +478,14 @@ func (m *root) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		msg.Y -= m.chromeTop() // the body starts under the header lines, as a click's does
 		return m, m.deliver(m.active, msg)
+	case tea.MouseMotionMsg, tea.MouseReleaseMsg:
+		return m, m.updateMouseDrag(msg)
 	case openCopyPickerMsg:
 		m.reader = newReaderPicker(msg.items)
-		m.readerResolve = msg.resolve
+		m.readerResolve, m.readerRun = msg.resolve, msg.run
+		if msg.run != nil {
+			m.reader.runKey = opKey(keymap.ShellCommand)
+		}
 		return m, nil
 	case openLinkPickerMsg:
 		m.linkPick = newLinkPicker(msg.items)
@@ -633,6 +641,25 @@ func (m *root) updateMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
 	}
 	msg.Y -= m.chromeTop() // the body starts under the header lines
 	return m, m.deliver(m.active, msg)
+}
+
+// updateMouseDrag hands the pointer's moves and the button coming up to the
+// screen on display, which is the only one a drag can have started on (task
+// 173). Nothing in the chrome is dragged, so a move over it still reaches the
+// screen, as a row above its first.
+func (m *root) updateMouseDrag(msg tea.Msg) tea.Cmd {
+	if m.notice.active || m.popupOpen() || m.help || m.connScreen() {
+		return nil
+	}
+	switch msg := msg.(type) {
+	case tea.MouseMotionMsg:
+		msg.Y -= m.chromeTop()
+		return m.deliver(m.active, msg)
+	case tea.MouseReleaseMsg:
+		msg.Y -= m.chromeTop()
+		return m.deliver(m.active, msg)
+	}
+	return nil
 }
 
 func (m *root) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
@@ -1012,12 +1039,18 @@ func (m *root) updatePaletteKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 // copies the text captured when the popup was built.
 func (m *root) updateReaderKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	run, done, cmd := m.reader.update(msg)
-	resolve := m.readerResolve
+	resolve, toShell := m.readerResolve, m.readerRun
+	if !m.reader.toShell {
+		toShell = nil
+	}
 	if done {
-		m.reader, m.readerResolve = nil, nil
+		m.reader, m.readerResolve, m.readerRun = nil, nil, nil
 	}
 	if run == nil {
 		return m, cmd
+	}
+	if toShell != nil {
+		return m, toShell(pickText(*run, resolve))
 	}
 	return m, writeClipboardCmd(run.label, pickText(*run, resolve))
 }

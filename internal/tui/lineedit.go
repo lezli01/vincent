@@ -84,6 +84,33 @@ func (e *lineEdit) Key(msg tea.KeyPressMsg) bool {
 	return true
 }
 
+// split is the text as lines, with the cursor's line and its place in it. A
+// field that takes line breaks (the chat's shell prompt) is drawn from it.
+func (e *lineEdit) split() (lines []string, at, pos int) {
+	lines = strings.Split(string(e.r), "\n")
+	at = strings.Count(string(e.r[:e.pos]), "\n")
+	pos = e.pos
+	for _, l := range lines[:at] {
+		pos -= len([]rune(l)) + 1
+	}
+	return lines, at, pos
+}
+
+// moveLine moves the cursor delta lines, keeping its column where the line is
+// long enough, and reports whether there was one.
+func (e *lineEdit) moveLine(delta int) bool {
+	lines, at, pos := e.split()
+	to := at + delta
+	if to < 0 || to >= len(lines) {
+		return false
+	}
+	e.pos = min(pos, len([]rune(lines[to])))
+	for _, l := range lines[:to] {
+		e.pos += len([]rune(l)) + 1
+	}
+	return true
+}
+
 func (e *lineEdit) wordStart() int {
 	i := e.pos
 	for i > 0 && unicode.IsSpace(e.r[i-1]) {

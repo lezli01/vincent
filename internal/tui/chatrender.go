@@ -165,8 +165,14 @@ func (v *chatView) bodyView(width, height int) string {
 	v.vp.SetHeight(max(height, 1))
 	// The turns' ages are in the body, so it is rebuilt as the minutes pass.
 	minute := v.now().Truncate(time.Minute)
-	if v.bodyDirty || v.builtWidth != width || v.builtLinks != v.links.get() || v.builtLevel != v.level.get() ||
-		!v.builtMinute.Equal(minute) {
+	stale := v.bodyDirty || v.builtWidth != width || v.builtLinks != v.links.get() || v.builtLevel != v.level.get() ||
+		!v.builtMinute.Equal(minute)
+	// A drag holds the lines its ends name (task 173); only a new width, which
+	// is new lines whatever is done, takes them away under it.
+	if v.sel.dragging && v.builtWidth != width {
+		v.sel.clear()
+	}
+	if stale && !v.sel.dragging {
 		// The paused anchor, as in the task workspace (#291): a resize, the
 		// maxRecords cap and the level and raw toggles all rebuild the body,
 		// and a reader who scrolled away from the tail keeps their place
@@ -180,9 +186,9 @@ func (v *chatView) bodyView(width, height int) string {
 			v.newLines += max(len(lines)-len(v.lines), 0)
 		}
 		v.grew = false
-		v.lines = lines
+		v.lines, v.anchors = lines, anchors
+		v.sel.rebuilt(lines)
 		v.vp.SetContent(strings.Join(v.decorate(lines), "\n"))
-		v.anchors = anchors
 		v.bodyDirty = false
 		v.builtWidth = width
 		v.builtLinks = v.links.get()
@@ -204,7 +210,7 @@ func (v *chatView) bodyView(width, height int) string {
 			v.vp.SetYOffset(at)
 		}
 	}
-	return v.vp.View()
+	return v.sel.render(v.selPane(), v.vp.View())
 }
 
 // chatHeaderSeg is one cell of the header and the rank it is dropped at
@@ -403,12 +409,13 @@ func (v *chatView) bodyLinesAt(width int) ([]string, []lineAnchor) {
 	anchors := make([]lineAnchor, 0, len(v.turns)*4)
 	// Every line carries its turn, and a `You` card's lines say so (task
 	// 160): the cursor, `{`/`}` and the search land by them.
-	turn, you := 0, false
+	turn := 0
 	pad := func(n int) {
 		for range n {
-			anchors = append(anchors, lineAnchor{turn: turn, you: you})
+			anchors = append(anchors, lineAnchor{turn: turn})
 		}
 	}
+	labels := codeLabels{copy: true, run: v.shellAvailable()}
 	v.turnAt = make(map[int]int, len(v.turns))
 	if v.truncated {
 		lines = append(lines, styleDim.Render(gutterNone+
@@ -435,10 +442,12 @@ func (v *chatView) bodyLinesAt(width int) ([]string, []lineAnchor) {
 				anchors = append(anchors, lineAnchor{turn: place})
 			}
 			card := v.shellCardLines(r, width)
-			lines = append(lines, card...)
-			for range card {
-				anchors = append(anchors, lineAnchor{turn: place, shell: r.ID})
+			at := make([]lineAnchor, len(card))
+			for i := range at {
+				at[i] = lineAnchor{turn: place, shell: r.ID}
 			}
+			card, at = finishLines(card, at, width, codeLabels{})
+			lines, anchors = append(lines, card...), append(anchors, at...)
 		}
 	}
 	shellCards(0)
@@ -462,11 +471,13 @@ func (v *chatView) bodyLinesAt(width int) ([]string, []lineAnchor) {
 		// by the card's *actual* height, so the prompt keeps carrying the
 		// zero anchor and v.turnAt[t.Seq] still points at the card's top.
 		asked, answered := chatTurnAges(*t, now)
-		prompt := promptCardLines(t.Prompt, asked, width)
-		lines = append(lines, prompt...)
-		you = true
-		pad(len(prompt))
-		you = false
+		prompt := promptCardMarked(t.Prompt, asked, width)
+		card := make([]lineAnchor, len(prompt))
+		for i := range card {
+			card[i] = lineAnchor{turn: turn, you: true}
+		}
+		prompt, card = finishLines(prompt, card, width, codeLabels{})
+		lines, anchors = append(lines, prompt...), append(anchors, card...)
 		heading := chatTurnHeading(agent, *t, answered)
 		if t.Seeded {
 			// Never passed off as a resume (task 167 decision 1).
@@ -483,7 +494,7 @@ func (v *chatView) bodyLinesAt(width int) ([]string, []lineAnchor) {
 			body, at := outputLinesAt(recs, v.recordSeqs(t.Seq), level, width,
 				lineOpts{
 					expandKey: chatExpandKey, raw: raw, hyperlinks: links, cache: &v.mdcache, toolChecks: true, hideRaw: true,
-					expanded: v.expandedFor(t.Seq), expandHint: hint,
+					expanded: v.expandedFor(t.Seq), expandHint: hint, labels: labels,
 				})
 			lines = append(lines, body...)
 			for _, a := range at {
@@ -508,9 +519,13 @@ func (v *chatView) bodyLinesAt(width int) ([]string, []lineAnchor) {
 			// It follows the rendered/raw toggle too (task 076 decision 2):
 			// a retained-away answer is still assistant prose, and the
 			// mode is the session's, not the record's.
-			body, _ := v.mdcache.lines(t.ResultText, width, level, raw, links)
-			lines = append(lines, body...)
-			pad(len(body))
+			body, blocks := v.mdcache.lines(t.ResultText, width, level, raw, links)
+			at := make([]lineAnchor, len(body))
+			for i := range at {
+				at[i] = lineAnchor{turn: t.Seq, block: blockOrdinal(blocks, i)}
+			}
+			body, at = finishLines(body, at, width, labels)
+			lines, anchors = append(lines, body...), append(anchors, at...)
 		}
 		if t.FailReason != "" {
 			// Wrapped, never clipped (issue #801 F3): the message is the
@@ -762,7 +777,9 @@ func (v *chatView) footerLines(width, height int) []string {
 	}
 	// The shell prompt (task 170), in the search line's place.
 	if v.shell.prompt {
-		out = append(out, " "+v.shellPromptLine(max(width-1, 1)))
+		for _, l := range v.shellPromptLines(max(width-1, 1), height/3) {
+			out = append(out, " "+l)
+		}
 	}
 	if v.picker != nil {
 		out = append(out, v.picker.render(width)...)

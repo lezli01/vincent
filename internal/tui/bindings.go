@@ -435,8 +435,9 @@ const issueChatWithLabel = "chat with… — choose the agent, model and effort,
 // The chat switch's labels (task 165), shared by the chats board's rows and
 // the chat's: the order is the board's, so the help says which it is.
 const (
-	chatNextLabel = "open the next chat of the project, in the chats board's order (waiting on you, running, idle), wrapping"
-	chatPrevLabel = "open the previous chat of the project, in the chats board's order, wrapping"
+	quickCopyLabel = "copy the newest code block — pressed again, the one before it; inline code where there is no block"
+	chatNextLabel  = "open the next chat of the project, in the chats board's order (waiting on you, running, idle), wrapping"
+	chatPrevLabel  = "open the previous chat of the project, in the chats board's order, wrapping"
 )
 
 // chatJumpLabel is chat_N's label; a number past the last chat does nothing.
@@ -651,7 +652,8 @@ var bindings = []binding{
 	{key: "f", label: "follow the live output again (f/G)", scope: scopePanel, context: ctxOutput, hint: "f follow", priority: 2},
 	{key: "v", label: "show more or less: quiet → compact → normal → verbose (tool lines, then reasoning, then unrecognized lines)", scope: scopePanel, context: ctxOutput, hint: "v detail", priority: 3},
 	{key: rawToggleKey, label: "show the assistant's original Markdown instead of the rendered view", scope: scopePanel, context: ctxOutput, hint: "ctrl+o raw", priority: 6},
-	{key: copyPickKey, label: "copy the task's id, branch, worktree path, pull request or its URL, this attempt's whole output, an assistant message, its plain text, or one of its code blocks", scope: scopePanel, context: ctxOutput, hint: "ctrl+y copy", priority: 7},
+	{key: copyPickKey, label: "copy the task's id, branch, worktree path, pull request or its URL, this attempt's whole output, a code block, inline code, or an assistant message as Markdown or plain text", scope: scopePanel, context: ctxOutput, hint: "ctrl+y copy", priority: 7},
+	{op: keymap.QuickCopy, key: "alt+y", label: quickCopyLabel, scope: scopePanel, context: ctxOutput, hint: "alt+y copy code", priority: 14},
 	// No vocabulary term, for copyPickKey's reason: the key raises a picker,
 	// and the picker's enter is what opens (task 112 decision 1).
 	{key: linkPickKey, label: "list the links in the assistant's messages — open one in a browser or copy it", scope: scopePanel, context: ctxOutput, hint: "ctrl+l links", priority: 8},
@@ -903,7 +905,8 @@ var bindings = []binding{
 	// visit ends with.
 	{key: "esc", label: "back to where the chat was opened", scope: scopePanel, context: ctxChat, hint: "esc back", priority: 3},
 	{key: rawToggleKey, label: "show the assistant's original Markdown instead of the rendered view", scope: scopePanel, context: ctxChat, hint: "ctrl+o raw", priority: 8},
-	{key: copyPickKey, label: "copy an assistant message, its plain text, or one of its code blocks", scope: scopePanel, context: ctxChat, hint: "ctrl+y copy", priority: 9},
+	{key: copyPickKey, label: "copy a code block, inline code, or an assistant message as Markdown or plain text", scope: scopePanel, context: ctxChat, hint: "ctrl+y copy", priority: 9},
+	{op: keymap.QuickCopy, key: "alt+y", label: quickCopyLabel, scope: scopePanel, context: ctxChat, hint: "alt+y copy code", priority: 9},
 	{key: linkPickKey, label: "list the links in the assistant's messages — open one in a browser or copy it", scope: scopePanel, context: ctxChat, hint: "ctrl+l links", priority: 10},
 	// tab is free in the composer — bubbles' textarea binds no tab, and this
 	// view matched none until now — so it is the taught key, the way every
@@ -985,10 +988,12 @@ var bindings = []binding{
 
 	// A shell run's card under the cursor (task 170): enter folds it as it
 	// does a tool call, `a` attaches it.
+	{op: keymap.QuickCopy, key: "alt+y", label: quickCopyLabel, scope: scopePanel, context: ctxChatConversation, hint: "alt+y copy code", priority: 12},
 	{key: "a", label: "attach the finished shell command under the cursor to your next prompt, or take the mark off (a command already sent stays sent)", scope: scopePanel, context: ctxChatConversation, hint: "a attach", priority: 11},
 
 	// The shell prompt (task 170). It owns every key: a printable one types.
 	{key: "enter", label: "run the command in the chat's directory; it shows as a card in the conversation", scope: scopePanel, context: ctxChatShell, hint: "enter run", noPalette: true},
+	{key: "ctrl+j", label: "add a line to the command (shift+enter and alt+enter too, where the terminal sends them)", scope: scopePanel, context: ctxChatShell, hint: "ctrl+j newline", noPalette: true},
 	{key: "esc", label: "close the prompt; nothing runs", scope: scopePanel, context: ctxChatShell, hint: "esc cancel", noPalette: true},
 
 	// The search line. It owns every key: a printable one types.
@@ -1076,6 +1081,7 @@ var bindings = []binding{
 	{key: "esc", label: "close the menu", scope: scopePanel, context: ctxScreensMenu, hint: "esc close", priority: 4, noPalette: true},
 	{key: "down", label: "move the highlight (↑/↓, pgup/pgdown, home/end)", scope: scopePanel, context: ctxCopyPicker, hint: "↑↓ move", priority: 1, noPalette: true},
 	{key: "enter", label: "copy the highlighted row", scope: scopePanel, context: ctxCopyPicker, hint: "enter copy", priority: 2, noPalette: true},
+	{op: keymap.ShellCommand, key: "alt+x", label: "in a chat, put the highlighted code in the shell prompt instead, to read and run", scope: scopePanel, context: ctxCopyPicker, priority: 4, noPalette: true},
 	{key: "esc", label: "close the picker", scope: scopePanel, context: ctxCopyPicker, hint: "esc close", priority: 3, noPalette: true},
 	{key: "down", label: "move the highlight (↑/↓, pgup/pgdown, home/end)", scope: scopePanel, context: ctxLinkPicker, hint: "↑↓ move", priority: 1, noPalette: true},
 	{key: "enter", label: "open the highlighted link", scope: scopePanel, context: ctxLinkPicker, hint: "enter open", priority: 2, noPalette: true},

@@ -131,12 +131,16 @@ const (
 	// chat switch is not on.
 	NextItem Op = "next_item"
 	PrevItem Op = "prev_item"
-	// ShellCommand opens the chat's one-line shell prompt, which runs a
+	// ShellCommand opens the chat's shell prompt, which runs a
 	// command in the chat's directory and draws it as a card in the
 	// conversation (task 170). alt+x for "execute": the composer owns every
 	// printable key, so a `!` typed there stays the message it is (task 124
 	// decision 9), and the textarea binds no alt+x.
 	ShellCommand Op = "shell_command"
+	// QuickCopy copies the newest code block without opening the copy picker,
+	// and on each further press the one before it (task 173). alt+y beside
+	// the picker's ctrl+y: the composer owns every printable key.
+	QuickCopy Op = "quick_copy"
 	// Rewind opens the chat's turn picker, to rewind its code, its
 	// conversation or both to the state before a turn ran (task 167
 	// decision 4). Never `esc esc`: esc is the chat's fixed back key, so a
@@ -344,7 +348,11 @@ var catalog = []Info{
 	// Typing for the same reason: the shell prompt is opened from the
 	// composer (task 170).
 	{Op: ShellCommand, Default: "alt+x", Meaning: "run a shell command in the chat's directory, shown as a card in the conversation", Kind: KindTerm, Surfaces: []Surface{
-		"chat",
+		"chat", "copy picker",
+	}, Typing: true},
+	// Typing too: the composer has the keyboard while a proposal is read.
+	{Op: QuickCopy, Default: "alt+y", Meaning: "copy the newest code block; again for the one before it", Kind: KindTerm, Surfaces: []Surface{
+		"chat", "chat conversation", "output",
 	}, Typing: true},
 	// Typing for the same reason: the turn picker is opened from the
 	// composer (task 167).

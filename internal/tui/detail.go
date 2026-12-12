@@ -149,6 +149,10 @@ type detail struct {
 	exec execFunc
 
 	vp viewport.Model
+	// sel is the selection being dragged over the pane, or the last one made
+	// (task 173), and quick the alt+y walk over its code blocks.
+	sel   textSel
+	quick quickCopy
 	// displayRun is the attempt the output pane is showing; records are its
 	// transcript, nextOffset the position to resume from.
 	displayRun   int64
@@ -951,6 +955,14 @@ func (d *detail) updateKey(msg tea.KeyPressMsg) tea.Cmd {
 		return d.cycleLevel()
 	case rawToggleKey:
 		return d.toggleRaw()
+	case opKey(keymap.QuickCopy):
+		cmd, note := d.quick.step(func() []copyDoc {
+			return copyDocsFromRecords(d.records, d.recordSeqs())
+		}, msg.String())
+		if note != "" {
+			d.actions.setNote(note)
+		}
+		return cmd
 	case copyPickKey:
 		// The task's own references first (#1076), then what the output says.
 		items := copyDocs(copyDocsFromRecords(d.records, d.recordSeqs()))

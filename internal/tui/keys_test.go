@@ -47,7 +47,7 @@ var reboundKeys = map[string]string{
 	"repair":     "f9",
 	"follow_up":  "f10",
 	"edit_retry": "f11",
-	"chat":       "alt+y",
+	"chat":       "f20",
 	"chat_with":  "alt+e",
 	"rename":     "f18",
 	"help":       "f12",
@@ -61,6 +61,7 @@ var reboundKeys = map[string]string{
 	"compact":       "alt+j",
 	"export_chat":   "alt+q",
 	"shell_command": "alt+i",
+	"quick_copy":    "f19",
 	"chat_diff":     "alt+u",
 }
 
@@ -371,7 +372,7 @@ func TestReboundKeyReplacesTheDefault(t *testing.T) {
 // so the board's `T` handler, which sits ahead of the action bar rather than
 // behind resolveAction, moves with it too.
 func TestReboundChatKeyReplacesT(t *testing.T) {
-	withKeymap(t, map[string]string{"chat": "alt+y"})
+	withKeymap(t, map[string]string{"chat": "alt+q"})
 
 	b := testBoard()
 	open := int64(12)
@@ -380,12 +381,12 @@ func TestReboundChatKeyReplacesT(t *testing.T) {
 	})}})
 	if _, cmd := b.updateKey(registryKey(t, "T")); cmd != nil {
 		if _, ok := drain(cmd).(openChatMsg); ok {
-			t.Fatal("T still opens the task's chat after chat moved to alt+y")
+			t.Fatal("T still opens the task's chat after chat moved to alt+q")
 		}
 	}
-	_, cmd := b.updateKey(synthKey("alt+y"))
+	_, cmd := b.updateKey(synthKey("alt+q"))
 	if msg, ok := drain(cmd).(openChatMsg); !ok || msg.id != open {
-		t.Fatalf("alt+y produced %#v, want openChatMsg for chat #%d", drain(cmd), open)
+		t.Fatalf("alt+q produced %#v, want openChatMsg for chat #%d", drain(cmd), open)
 	}
 }
 
