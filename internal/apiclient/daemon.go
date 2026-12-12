@@ -217,6 +217,12 @@ type ConfigChatPatch struct {
 	Vim        *bool   `json:"vim,omitempty"`
 }
 
+// OptionShortcutsOn is `tui.option_shortcuts` as it applies: on when the
+// daemon predates the key and served none.
+func (t ConfigTUI) OptionShortcutsOn() bool {
+	return t.OptionShortcuts == nil || *t.OptionShortcuts
+}
+
 // ConfigTUI is the `tui` section of config.yaml as served.
 type ConfigTUI struct {
 	Board ConfigBoard `json:"board"`
@@ -225,6 +231,9 @@ type ConfigTUI struct {
 	// Icons is `tui.icons` (task 150.8): unicode or nerd. Empty from a daemon
 	// that predates the key, which reads as unicode.
 	Icons string `json:"icons"`
+	// OptionShortcuts is `tui.option_shortcuts` (task 174). Nil from a daemon
+	// that predates the key; read it through OptionShortcutsOn.
+	OptionShortcuts *bool `json:"option_shortcuts"`
 	// Keys is `tui.keys`: operation id → key, overriding the shipped keymap
 	// (task 118). Empty is the shipped keymap. The daemon has already refused
 	// a map that breaks §15's vocabulary, so what arrives here is one the TUI
@@ -596,6 +605,8 @@ type ConfigTUIPatch struct {
 	Hyperlinks *bool             `json:"hyperlinks,omitempty"`
 	// Icons sets `tui.icons` (task 150.8).
 	Icons *string `json:"icons,omitempty"`
+	// OptionShortcuts sets `tui.option_shortcuts` (task 174).
+	OptionShortcuts *bool `json:"option_shortcuts,omitempty"`
 	// Keys replaces the whole map; a pointer to an empty map restores the
 	// shipped keymap.
 	Keys   *map[string]string `json:"keys,omitempty"`

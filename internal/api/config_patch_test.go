@@ -1020,3 +1020,23 @@ func TestBranchPreviewRendersACandidate(t *testing.T) {
 		t.Error("a preview wrote config.yaml")
 	}
 }
+
+// tui.option_shortcuts is served on by default, written and put into force
+// (task 174).
+func TestConfigPatchRoundTripsOptionShortcuts(t *testing.T) {
+	h := newConfigHarness(t)
+	_, getBody := doRequest(t, h.ts, http.MethodGet, "/v1/config", testToken)
+	if !strings.Contains(string(getBody), `"option_shortcuts":true`) {
+		t.Fatalf("GET /v1/config does not serve tui.option_shortcuts on by default: %s", getBody)
+	}
+	resp, out := h.patch(t, `{"tui":{"option_shortcuts":false}}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("patch: status = %d, want 200 (body %s)", resp.StatusCode, out)
+	}
+	if !strings.Contains(string(out), `"option_shortcuts":false`) || h.cur.Load().TUI.OptionShortcuts {
+		t.Errorf("the patch was not put into force: %s", out)
+	}
+	if !strings.Contains(string(h.bytes(t)), "option_shortcuts: false") {
+		t.Errorf("config.yaml does not carry the key:\n%s", h.bytes(t))
+	}
+}

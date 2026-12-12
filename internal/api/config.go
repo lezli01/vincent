@@ -118,6 +118,8 @@ type configTUI struct {
 	Hyperlinks bool        `json:"hyperlinks"`
 	// Icons is `tui.icons` (task 150.8).
 	Icons string `json:"icons"`
+	// OptionShortcuts is `tui.option_shortcuts` (task 174).
+	OptionShortcuts bool `json:"option_shortcuts"`
 	// Chat is `tui.chat` (task 170): the chat view's status line template
 	// and whether its composer is modal.
 	Chat configChat `json:"chat"`
@@ -377,12 +379,13 @@ func configBody(cfg config.Config) configResponse {
 			ExtraMounts:      stringList(cfg.Container.ExtraMounts),
 		},
 		TUI: configTUI{
-			Board:      configBoard{GroupBy: boardGroupBy(cfg.TUI.Board.GroupBy)},
-			Hyperlinks: cfg.TUI.Hyperlinks,
-			Icons:      cfg.TUI.Icons,
-			Chat:       configChat{StatusLine: cfg.TUI.Chat.StatusLine, Vim: cfg.TUI.Chat.Vim},
-			Keys:       stringMap(cfg.TUI.Keys),
-			Output:     configOutput{Level: cfg.TUI.Output.Level},
+			Board:           configBoard{GroupBy: boardGroupBy(cfg.TUI.Board.GroupBy)},
+			Hyperlinks:      cfg.TUI.Hyperlinks,
+			Icons:           cfg.TUI.Icons,
+			OptionShortcuts: cfg.TUI.OptionShortcuts,
+			Chat:            configChat{StatusLine: cfg.TUI.Chat.StatusLine, Vim: cfg.TUI.Chat.Vim},
+			Keys:            stringMap(cfg.TUI.Keys),
+			Output:          configOutput{Level: cfg.TUI.Output.Level},
 			DefaultProject: func() string {
 				if cfg.TUI.DefaultProject == nil {
 					return ""
@@ -589,6 +592,8 @@ type tuiPatch struct {
 	Hyperlinks *bool       `json:"hyperlinks"`
 	// Icons is `tui.icons` (task 150.8).
 	Icons *string `json:"icons"`
+	// OptionShortcuts is `tui.option_shortcuts` (task 174).
+	OptionShortcuts *bool `json:"option_shortcuts"`
 	// Chat is `tui.chat` (task 170). An empty status_line is written, and
 	// is the default: no status line.
 	Chat *chatPatch `json:"chat"`
@@ -752,6 +757,7 @@ func (p configPatch) sets() []config.Set {
 		}
 		addIfBool(add, "tui.hyperlinks", v.Hyperlinks)
 		addIfString(add, "tui.icons", v.Icons)
+		addIfBool(add, "tui.option_shortcuts", v.OptionShortcuts)
 		if v.Keys != nil {
 			add("tui.keys", config.RenderMap(*v.Keys))
 		}
