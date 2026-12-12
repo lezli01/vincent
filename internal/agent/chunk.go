@@ -109,6 +109,11 @@ func liveChunkBody(ev Event) []Chunk {
 			return nil
 		}
 		return one("agent."+string(ev.Type), subagentChunk(ev.Subagent))
+	case EventTask:
+		if ev.Task == nil {
+			return nil
+		}
+		return one("agent.task", taskChunk(ev.Task))
 	case EventSkill:
 		// A skill load goes live (task 124.2): it is what replaces the raw
 		// `SKILL.md` line a live tail used to show.
@@ -200,6 +205,29 @@ func subagentChunk(s *Subagent) map[string]any {
 	return chunk
 }
 
+// taskChunk maps a background command's start or end onto the §13.3 live-chunk
+// shape, matching what api.normalizeLine writes for the same event.
+func taskChunk(t *Task) map[string]any {
+	chunk := map[string]any{}
+	for k, v := range map[string]string{
+		"call_id": t.CallID, "description": t.Description, "status": t.Status, "summary": t.Summary,
+	} {
+		if v != "" {
+			chunk[k] = v
+		}
+	}
+	if t.Background {
+		chunk["background"] = true
+	}
+	if t.Nested {
+		chunk["nested"] = true
+	}
+	if ms := t.Duration.Milliseconds(); ms != 0 {
+		chunk["duration_ms"] = ms
+	}
+	return chunk
+}
+
 // planChunk maps the agent's running plan onto the §13.3 live-chunk shape,
 // matching what api.normalizeLine writes for the same event.
 func planChunk(p *Plan) map[string]any {
@@ -258,15 +286,18 @@ func patchChunk(p *Patch) map[string]any {
 // what api.normalizeLine writes for the same event: a client renders the
 // live tail and the fetched scrollback through one path, so a difference
 // here shows up as output that changes when a step finishes.
-func toolChunks(tools []ToolUse) []map[string]string {
-	out := make([]map[string]string, 0, len(tools))
+func toolChunks(tools []ToolUse) []map[string]any {
+	out := make([]map[string]any, 0, len(tools))
 	for _, t := range tools {
-		chunk := map[string]string{"name": t.Name}
+		chunk := map[string]any{"name": t.Name}
 		if t.Summary != "" {
 			chunk["summary"] = t.Summary
 		}
 		if t.CallID != "" {
 			chunk["call_id"] = t.CallID
+		}
+		if t.Command != "" {
+			chunk["command"] = true
 		}
 		out = append(out, chunk)
 	}

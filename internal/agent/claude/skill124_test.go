@@ -389,11 +389,11 @@ func TestFixtureEventTypesArePinned(t *testing.T) {
 		"stream_question_2.1.226.jsonl":         "run_header thinking tool_use unknown tool_result thinking output result",
 		"stream_subagent_async_2.1.268.jsonl": "run_header tool_use unknown subagent_started tool_result thinking tool_use subagent_progress " +
 			"unknown tool_result tool_use unknown subagent_started tool_result tool_result tool_use subagent_progress thinking " +
-			"tool_use subagent_progress tool_result tool_use tool_result unknown unknown output subagent_finished output " +
+			"tool_use subagent_progress tool_result tool_use tool_result task task output subagent_finished output " +
 			"subagent_finished output result",
 		"stream_subagent_failed_2.1.268.jsonl": "tool_use subagent_started tool_result thinking tool_use subagent_finished",
 		"stream_subagent_sync_2.1.263.jsonl": "run_header thinking output tool_use subagent_started unknown subagent_progress tool_use " +
-			"subagent_progress tool_use tool_result tool_result unknown unknown unknown tool_result unknown subagent_finished " +
+			"subagent_progress tool_use tool_result tool_result unknown task task tool_result unknown subagent_finished " +
 			"tool_result output result",
 		skillForkFixture:       "skill unknown unknown run_header output result",
 		replayHumanFixture:     "run_header skill output unknown result",
@@ -408,11 +408,18 @@ func TestFixtureEventTypesArePinned(t *testing.T) {
 		// what it adds is the uuid and the session id, read off the raw line.
 		resumeAtFixture: "run_header output unknown result",
 		// Task 133: two background shells across two results. The shells'
-		// task lines stay unknown, as task 109 left them; background.go
-		// reads them for itself.
-		"stream_background_2.1.289.jsonl": "run_header unknown unknown unknown tool_use unknown unknown tool_result " +
-			"tool_use unknown unknown unknown tool_result unknown unknown unknown output result unknown unknown unknown " +
-			"run_header unknown output result unknown unknown unknown",
+		// task lines are `task` events since task 175; background.go reads
+		// them for itself.
+		"stream_background_2.1.289.jsonl": "run_header unknown unknown unknown tool_use unknown task tool_result " +
+			"tool_use unknown unknown task tool_result unknown unknown unknown output result unknown unknown task " +
+			"run_header unknown output result unknown unknown task",
+		// Task 175: a background command, a subagent that backgrounds one of
+		// its own, a monitor, and replies to control requests about them.
+		taskControlFixture: "run_header tool_use tool_use tool_use task tool_result subagent_started tool_result tool_result tool_use " +
+			"subagent_progress tool_result tool_use task tool_result output result run_header output tool_use subagent_progress " +
+			"task tool_result output result output unknown subagent_finished run_header input_echo unknown unknown task " +
+			"input_echo output result unknown task input_echo run_header output result run_header output result " +
+			"run_header output result run_header output result",
 		// A genuine quota stop: the rate-limit event stays unknown, the
 		// synthetic assistant line is the sentence, and the result carries
 		// the `api_error` code failure.go's tests read.

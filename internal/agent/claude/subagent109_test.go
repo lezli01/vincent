@@ -128,33 +128,32 @@ func TestFailedSubagentIsRecognizedByItsCall(t *testing.T) {
 	}
 }
 
-// TestShellTaskLinesStayUnknown: `local_bash` lines — including one a
-// subagent owns — and every other system subtype are out of scope and keep
-// their raw line.
-func TestShellTaskLinesStayUnknown(t *testing.T) {
+// TestShellTaskLines: `local_bash` lines are a command's start and end (task
+// 175, which amends task 109), a subagent's own marked nested, and every other
+// system subtype still keeps its raw line.
+func TestShellTaskLines(t *testing.T) {
 	for _, name := range []string{asyncFixture, syncFixture} {
 		events, _ := fixtureEvents(t, name)
-		var shells int
+		var started, ended, others int
 		for i, ev := range events {
 			raw := string(ev.Raw)
-			if !strings.Contains(raw, `"type":"system"`) {
-				continue
-			}
-			isShell := strings.Contains(raw, `"local_bash"`) ||
-				(strings.Contains(raw, `"task_notification"`) && !strings.Contains(raw, `"usage"`) &&
-					!strings.Contains(raw, asyncFirst) && !strings.Contains(raw, asyncSecond) &&
-					!strings.Contains(raw, "toolu_01SccLMcQ3heAyKbreuZ4axP"))
-			other := strings.Contains(raw, `"task_updated"`) || strings.Contains(raw, `"background_tasks_changed"`)
-			if !isShell && !other {
-				continue
-			}
-			shells++
-			if ev.Type != agent.EventUnknown || len(ev.Raw) == 0 {
-				t.Errorf("%s line %d = %q, want unknown with its raw line", name, i, ev.Type)
+			switch {
+			case ev.Type == agent.EventTask && ev.Task.Status == "":
+				started++
+				if !strings.Contains(raw, `"local_bash"`) || ev.Task.TaskID == "" || ev.Task.CallID == "" {
+					t.Errorf("%s line %d started %+v", name, i, ev.Task)
+				}
+			case ev.Type == agent.EventTask:
+				ended++
+			case strings.Contains(raw, `"task_updated"`) || strings.Contains(raw, `"background_tasks_changed"`):
+				others++
+				if ev.Type != agent.EventUnknown || len(ev.Raw) == 0 {
+					t.Errorf("%s line %d = %q, want unknown with its raw line", name, i, ev.Type)
+				}
 			}
 		}
-		if shells == 0 {
-			t.Errorf("%s: no shell or other system line checked", name)
+		if started == 0 || started != ended || others == 0 {
+			t.Errorf("%s: %d commands started and %d ended beside %d other lines", name, started, ended, others)
 		}
 	}
 	line := `{"type":"system","subtype":"task_future","tool_use_id":"toolu_x","task_type":"local_agent"}`

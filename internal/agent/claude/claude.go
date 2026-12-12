@@ -335,6 +335,13 @@ type run struct {
 	bgWait     time.Duration
 	background backgroundTasks
 	hold       *time.Timer
+	// holding is a hold whose timer is running; woken, that the CLI has begun
+	// the turn the wait was for; and stopSettled, that a task vincent stopped
+	// settled during it (control.go). The read loop's alone, as hold is.
+	holding, woken, stopSettled bool
+
+	// control is vincent's own requests to the CLI about one task (task 175).
+	control taskControl
 
 	events     chan agent.Event
 	readerDone chan struct{}
@@ -430,7 +437,13 @@ func (r *run) readLoop(rd io.Reader) {
 			r.sessionID = sid
 			r.mu.Unlock()
 		}
-		r.background.observe(line)
+		if r.control.reply(line) {
+			// The answer to vincent's own question is no part of the agent's
+			// stream: a client polling a command's output would otherwise
+			// write that output into the transcript at every read.
+			return
+		}
+		r.observeSettled(r.background.observe(line))
 		ev := r.parseStreamLine(line)
 		if anchor := r.lines.anchor; anchor != "" {
 			r.mu.Lock()
@@ -446,6 +459,8 @@ func (r *run) readLoop(rd io.Reader) {
 			r.outputTokens += res.OutputTokens
 			r.mu.Unlock()
 			r.endTurn()
+		case ev.Type == agent.EventRunHeader:
+			r.wake()
 		case (ev.Type == agent.EventOutput || ev.Type == agent.EventToolUse) && ev.ParentCallID == "":
 			// The main loop is at work again — a held run's background work
 			// finished and the CLI woke the model. The window measures
@@ -518,6 +533,7 @@ func (r *run) endTurn() {
 		r.closeStdin()
 		return
 	}
+	r.holding, r.woken, r.stopSettled = true, false, false
 	if r.hold == nil {
 		r.hold = time.AfterFunc(r.bgWait, r.closeStdin)
 		return
@@ -527,6 +543,7 @@ func (r *run) endTurn() {
 
 // stopHold stops a background wait's timer, if one is running.
 func (r *run) stopHold() {
+	r.holding = false
 	if r.hold != nil {
 		r.hold.Stop()
 	}

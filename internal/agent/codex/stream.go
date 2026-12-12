@@ -112,6 +112,7 @@ func (it *execItem) result() agent.ToolResult {
 	// capture, so the arm for it is deferred with the fixture requirement
 	// attached (§9.3 deferred list, task 070 decision 6) rather than written
 	// from the upstream schema and left untested.
+	res.ExitCode = fields.ExitCode
 	if fields.ExitCode != nil {
 		res.Summary = fmt.Sprintf("exit %d", *fields.ExitCode)
 		res.IsError = *fields.ExitCode != 0
@@ -158,6 +159,17 @@ func (it *execItem) summary() string {
 		return mcpSummary(it)
 	}
 	return agent.ToolSummary(it.raw)
+}
+
+// command is the whole command a command_execution runs, "" for any other item.
+func (it *execItem) command() string {
+	var fields struct {
+		Command string `json:"command"`
+	}
+	if it.Type != "command_execution" || json.Unmarshal(it.raw, &fields) != nil {
+		return ""
+	}
+	return fields.Command
 }
 
 // changeSummary names the paths a file_change touched and what it did to
@@ -304,6 +316,7 @@ func (s *stream) parse(raw []byte) agent.Event {
 					Name:    line.Item.Type,
 					Summary: line.Item.summary(),
 					CallID:  line.Item.ID,
+					Command: line.Item.command(),
 				}},
 				Raw: raw,
 			}

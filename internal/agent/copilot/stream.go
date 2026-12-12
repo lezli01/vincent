@@ -245,6 +245,8 @@ func (s *stream) event(line streamLine, raw []byte) agent.Event {
 					CallID:    d.ToolCallID,
 					MCPServer: d.MCPServerName,
 					MCPTool:   d.MCPToolName,
+					Command:   shellArg(d, "command"),
+					Prompt:    stringArg(d.Arguments, "prompt"),
 				}},
 				Raw: raw,
 			}
@@ -382,14 +384,17 @@ func (s *stream) toolResult(d toolData) agent.ToolResult {
 			// The shell's outcome is its exit code; the body rides on the
 			// event's Output.
 			res.Summary = fmt.Sprintf("exit %d", *d.ShellExecution.ExitCode)
+			res.ExitCode = d.ShellExecution.ExitCode
 		case d.Result != nil:
 			res.Summary = agent.OneLine(firstLine(d.Result.Content), agent.ToolSummaryMax)
+			res.Body = d.Result.Content
 		}
 	default:
 		res.IsError = true
 		if d.Error != nil {
 			res.Blocked = d.Error.Code == "denied"
 			res.Summary = agent.OneLine(firstLine(d.Error.Message), agent.ToolSummaryMax)
+			res.Body = d.Error.Message
 		}
 	}
 	return res
@@ -444,6 +449,28 @@ func (s *stream) result(line streamLine) *agent.RunResult {
 // `bash` is captured (shell_1.0.105.jsonl, macOS); the Windows and Linux
 // names are task 138.3's to confirm, so nothing else is guessed at here.
 var shellTools = map[string]bool{"bash": true}
+
+// shellArg reads an argument of a shell call, "" for any other tool.
+func shellArg(d toolData, key string) string {
+	if !shellTools[d.ToolName] {
+		return ""
+	}
+	return stringArg(d.Arguments, key)
+}
+
+// stringArg reads one string argument. Arguments are not always an object
+// (toolData), and one that is not has no named argument to read.
+func stringArg(args json.RawMessage, key string) string {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(args, &fields) != nil {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(fields[key], &s) != nil {
+		return ""
+	}
+	return s
+}
 
 // shellTrailer is the line copilot appends to a shell result for the model:
 // `<shellId: 0 completed with exit code 0>`. The exit code is the result's

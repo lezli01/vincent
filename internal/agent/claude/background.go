@@ -21,9 +21,9 @@ package claude
 
 import "encoding/json"
 
-// backgroundLine is the part of a `system` task line the tracker reads. The
-// stream parser's streamLine has no task_id, because nothing it normalizes
-// needs one; this is the only reader that does.
+// backgroundLine is the part of a `system` task line the tracker reads. It is
+// its own type because the stream parser models no `patch`, which is half of
+// what settles a task.
 type backgroundLine struct {
 	Type    string `json:"type"`
 	Subtype string `json:"subtype"`
@@ -47,11 +47,12 @@ var settledStatus = map[string]bool{
 type backgroundTasks map[string]bool
 
 // observe updates the set from one stream line. Lines that are not task
-// lines, and task lines without a task_id, leave it alone.
-func (b *backgroundTasks) observe(raw []byte) {
+// lines, and task lines without a task_id, leave it alone. It returns the id
+// of a task this line settled, "" for any other line.
+func (b *backgroundTasks) observe(raw []byte) (settled string) {
 	var line backgroundLine
 	if err := json.Unmarshal(raw, &line); err != nil || line.Type != "system" || line.TaskID == "" {
-		return
+		return ""
 	}
 	switch line.Subtype {
 	case "task_started":
@@ -61,11 +62,14 @@ func (b *backgroundTasks) observe(raw []byte) {
 		(*b)[line.TaskID] = true
 	case "task_notification":
 		delete(*b, line.TaskID)
+		return line.TaskID
 	case "task_updated":
 		if settledStatus[line.Patch.Status] {
 			delete(*b, line.TaskID)
+			return line.TaskID
 		}
 	}
+	return ""
 }
 
 // outstanding is how many started tasks have not settled.
