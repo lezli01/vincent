@@ -104,6 +104,11 @@ func TestMCPExcludesDestructiveAdminByName(t *testing.T) {
 		// here rather than in Streaming keeps one rule for the whole family.
 		{http.MethodGet, "/v1/chats/{id}/events"},
 		{http.MethodGet, "/v1/chats/{id}/turns/{seq}/transcript"},
+		// Task 175: what a chat's live turn is executing, under the same
+		// rule; the stop would let one agent interfere with another's turn.
+		{http.MethodGet, "/v1/chats/{id}/work"},
+		{http.MethodPost, "/v1/chats/{id}/work/stop"},
+		{http.MethodGet, "/v1/chats/{id}/turns/{seq}/call"},
 		// Task 124 decision 6: a chat's skill list is a chat read like the
 		// two above, and the family stays off the tool surface whole.
 		{http.MethodGet, "/v1/chats/{id}/skills"},

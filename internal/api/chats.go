@@ -83,6 +83,10 @@ type chatBody struct {
 	QueuedCount      int    `json:"queued_count"`
 	QueuePaused      bool   `json:"queue_paused"`
 	QueuePauseReason string `json:"queue_pause_reason,omitempty"`
+	// WaitingOn is how many background subagents and commands a turn whose
+	// agent has answered is held open for (task 175), 0 for every other
+	// chat. Only the two reads carry it, as they do turn_count.
+	WaitingOn int `json:"waiting_on,omitempty"`
 	// CanSteer says whether a message can be written into the running turn
 	// (task 156 decision 4), and SteerReason why not, so a client needs no
 	// copy of the capability table. No adapter can yet.
@@ -557,6 +561,7 @@ func (s *Server) handleChatList(w http.ResponseWriter, r *http.Request) {
 		body := renderChat(&chats[i])
 		n := counts[chats[i].ID]
 		body.TurnCount = &n
+		body.WaitingOn = s.waitingOn(chats[i].ID)
 		listRow(&body)
 		out = append(out, body)
 	}
@@ -591,6 +596,7 @@ func (s *Server) handleChatGet(w http.ResponseWriter, r *http.Request) {
 	rendered.Draft, rendered.Stash, rendered.DraftUpdatedAt = chat.Draft, chat.Stash, chat.DraftUpdatedAt
 	n := len(turns)
 	rendered.TurnCount = &n
+	rendered.WaitingOn = s.waitingOn(chat.ID)
 	s.addRewindOptions(r.Context(), chat, turns, &rendered, body)
 	writeJSON(w, http.StatusOK, map[string]any{"chat": rendered, "turns": body})
 }
