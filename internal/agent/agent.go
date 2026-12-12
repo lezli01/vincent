@@ -508,6 +508,15 @@ const (
 	EventSubagentStarted  EventType = "subagent_started"
 	EventSubagentProgress EventType = "subagent_progress"
 	EventSubagentFinished EventType = "subagent_finished"
+	// EventTask reports a command the CLI runs as a task of its own — a
+	// background shell or a monitor — starting or ending (task 175). Like the
+	// subagent events it is the main loop's account, keyed by the call that
+	// started the work, and it carries a Task.
+	//
+	// Only claude reports one, from its `local_bash` task lines (§9.2). The
+	// other dialects run every command in the foreground and never produce
+	// this event.
+	EventTask EventType = "task"
 	// EventSkill reports that a skill's content entered the conversation —
 	// the CLI loaded one the agent asked for, or expanded one the human's
 	// message named (task 124.2). It is emitted at most once per load and
@@ -595,6 +604,8 @@ type Event struct {
 	Patch *Patch
 	// Subagent rides on the three EventSubagent* events.
 	Subagent *Subagent
+	// Task rides on EventTask.
+	Task *Task
 	// Skill rides on EventSkill.
 	Skill   *SkillInvocation
 	Message string // EventError: what went wrong
@@ -669,6 +680,34 @@ type Subagent struct {
 	TotalTokens int64
 	Duration    time.Duration
 	LastTool    string
+	// TaskID is the CLI's own id for the sub-run, which is what stops it
+	// (TaskController). Report is the final report whole, where Summary is
+	// one line of it. Neither reaches a transcript record: a client that
+	// wants the report asks for the call's details (task 175).
+	TaskID string
+	Report string
+}
+
+// Task is a command running as a task of the CLI's own: a background shell or
+// a monitor (task 175, §9.2). A start and an end are the same event with
+// Status telling them apart, because nothing is reported in between.
+type Task struct {
+	// CallID is the tool call that started the command, and TaskID the CLI's
+	// id for the running work, which TaskController takes.
+	CallID string
+	TaskID string
+	// Description is the command's short title. Background is work the main
+	// loop does not wait on.
+	Description string
+	Background  bool
+	// Nested is a command a subagent started rather than the main loop.
+	Nested bool
+	// Status is empty while the command runs and is how it ended, verbatim
+	// from the dialect, once it has. Summary is the CLI's sentence about that
+	// ending, one capped line.
+	Status   string
+	Summary  string
+	Duration time.Duration
 }
 
 // SkillInvocation is one skill load a CLI reported (task 124.2, §9.2). It is
@@ -774,6 +813,13 @@ type ToolUse struct {
 	// for dialects that only give the joined name.
 	MCPServer string
 	MCPTool   string
+	// Command is the whole command a shell call runs, and "" for every other
+	// tool: the adapter is what knows its CLI's shell tools by name. Prompt
+	// is the call's `prompt` argument, which for a call that spawns a
+	// subagent is what that subagent was asked. Both are bodies, so a
+	// transcript record carries neither (task 175).
+	Command string
+	Prompt  string
 }
 
 // ToolResult reports the outcome of one ToolUse (T4.16). It carries an
@@ -809,6 +855,15 @@ type ToolResult struct {
 	// success reports false — the flag means "known to have failed", never
 	// "assumed fine".
 	IsError bool
+	// Body is the outcome whole — for a shell call, what it printed — where
+	// Summary is a line of it. It is never put on a transcript record; a
+	// client asks for the call's details (task 175). A dialect that reports
+	// the body as an Event.Output leaves this empty.
+	Body string
+	// ExitCode is the command's, when the dialect reports it as a number.
+	ExitCode *int
+	// Background is a call that returned while the work it started goes on.
+	Background bool
 }
 
 // InputRequest is a normalized mid-run input request (spec §7.4, §9.1); at

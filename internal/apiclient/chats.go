@@ -58,6 +58,9 @@ type Chat struct {
 	QueuedCount      int    `json:"queued_count"`
 	QueuePaused      bool   `json:"queue_paused"`
 	QueuePauseReason string `json:"queue_pause_reason,omitempty"`
+	// WaitingOn is how many background subagents and commands a turn whose
+	// agent has answered is held open for (task 175), 0 otherwise.
+	WaitingOn int `json:"waiting_on"`
 	// CanSteer says whether a message can be written into the running turn;
 	// SteerReason says why not (task 156 decision 4).
 	CanSteer    bool   `json:"can_steer"`

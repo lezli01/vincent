@@ -204,6 +204,12 @@ The most capable adapter, and the only one that can be interrupted mid-step.
   nests the same way. Codex and cursor report no subagents, and vincent
   does not infer one from their tool calls. See
   [When the agent runs subagents](tui.md#when-the-agent-runs-subagents).
+- **Lets you watch and stop its background work.** A chat lists what claude is
+  running, reads a background command's output while it runs, and can stop one
+  background command or subagent without stopping the turn. The other agents
+  have no such request, so for them a chat lists their commands (and copilot's
+  subagents) and `ctrl+x` stops the whole turn. See
+  [Watching what a chat is running](tui.md#watching-what-a-chat-is-running).
 - **Reports what its edits changed.** An edit's outcome is the lines it added
   and removed, `✓ +13 −9`, and at `verbose` the output pane shows the hunks
   themselves. A new file reads `created`, and a subagent's edits keep claude's

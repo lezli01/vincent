@@ -86,6 +86,7 @@ with stdin held open:
   message already on screen. A client could say "waiting on background work"
   instead. That would need a normalized event for the hold, which nothing
   emits yet.
+  *Settled 2026-12-12 by [task 175](175-chat-running-work.md).*
 
 ## Tasks
 

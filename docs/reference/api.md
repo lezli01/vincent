@@ -3267,6 +3267,10 @@ POST   /v1/chats/{id}/shell           { command } — run a shell command in the
 GET    /v1/chats/{id}/shell           the chat's shell runs; /{run_id} one, /{run_id}/output its output
 POST   /v1/chats/{id}/shell/{run_id}/attach
                                       { attach } — mark a finished run for the next prompt
+GET    /v1/chats/{id}/work            what the live turn is running — see Running work
+POST   /v1/chats/{id}/work/stop       { call_id } — stop one background task, not the turn
+GET    /v1/chats/{id}/turns/{seq}/call?call_id=
+                                      one subagent or command whole
 POST   /v1/chats/{id}/images          upload an image; [image N] in a message names it
 GET    /v1/chats/{id}/images          the chat's images
 ```
@@ -3306,6 +3310,11 @@ the cap is still `409 chat_cap_reached` — it is never queued. Archive, close
 and hand-off discard the queue. A chat carries `queued_count`, `queue_paused`,
 `queue_pause_reason`, and `can_steer` with `steer_reason`: no adapter can
 steer a running turn yet, so `can_steer` is always `false`.
+
+**Waiting** (task 175). A chat carries `waiting_on`, the number of background
+tasks its live turn is waiting for after the agent has answered, omitted when
+it waits for none. The state stays `running`. [Running work](#running-work)
+lists them.
 
 **Unread** (task 165). A chat carries `last_viewed_at` — `null` when nobody
 has looked at it — and `unread`, which is `true` when its latest finished turn
@@ -4189,6 +4198,51 @@ the mark existed. Marks are deleted with the chat.
 
 None of the five routes is an MCP tool.
 
+### Running work
+
+What a chat's live turn is executing: the subagents and shell commands its
+agent started (task 175). None of the three routes is an MCP tool.
+
+```
+GET  /v1/chats/{id}/work                           what is running now
+POST /v1/chats/{id}/work/stop                      { "call_id": "toolu_…" } → 204
+GET  /v1/chats/{id}/turns/{seq}/call?call_id=      one subagent or command, running or ended
+```
+
+```json
+{"turn_id": 41, "waiting": true,
+ "items": [{"call_id": "toolu_01", "kind": "command", "title": "go test ./...",
+            "background": true, "started_at": "2026-12-12T09:14:02Z", "can_stop": true}]}
+```
+
+`kind` is `subagent` or `command`. `background` is work the agent is not
+waiting for. A subagent also has `subagent_type`, `last_tool`, `tool_uses` and
+`total_tokens`, each omitted when its agent does not report it. `waiting` is
+`true` once the agent has answered and only the background items hold the turn
+open. A command a subagent started is not an item while a subagent runs. A chat
+with no live turn answers an empty list. The list is kept in the daemon's
+memory for the life of the turn.
+
+**Stopping.** `can_stop` says whether this item can be stopped alone: it is
+background work, on an agent that can do it, which is Claude Code. A stop of
+anything else, or of a call that is not running, is `409 invalid_state`, and a
+missing `call_id` is `422 validation_failed`. `204` means the agent accepted
+the stop; the item leaves the list when the agent reports the ending.
+
+**Details.** `GET …/call` reads the turn's transcript for one call. The id is a
+query parameter because some agents' ids contain characters a path cannot
+carry. The answer has `call_id`, `turn_seq`, `kind` (`subagent`, `command` or
+`tool`), `name`, `title`, `background`, `state` (`running`, `completed`,
+`failed`, `blocked` or `stopped`), `started_at`, `duration_ms`, `exit_code`,
+`summary` and `can_stop`. A command adds `command` and `output`: at most its
+last 64 KiB, with `output_truncated` set when there was more. A background
+command that is still running has its output read from the agent as you ask. A
+subagent adds `subagent_type`, `prompt`, `report`, `last_tool`, `tool_uses`,
+`total_tokens` and `records`, its own [transcript
+records](#transcripts-and-diffs) — the newest 2000, with
+`records_truncated` when there were more. What the agent did not report is
+omitted. An unknown call, or a turn whose transcript has been pruned, is `404`.
+
 ### Shell commands and images
 
 A human can run a command in a chat's directory and attach images to its
@@ -4337,11 +4391,15 @@ up by re-fetching the running turn's transcript and discarding every chunk whose
 under the same type names (`agent.output`, `agent.tool_use`, `agent.tool_result`,
 `agent.run_header`, `agent.thinking`, `agent.plan`, `agent.command_output`,
 `agent.patch`, `agent.subagent_started`, `agent.subagent_progress`,
-`agent.subagent_finished`, `agent.skill`, `agent.conversation_reset`,
-`agent.usage`), **and** the agent's
+`agent.subagent_finished`, `agent.task`, `agent.skill`,
+`agent.conversation_reset`, `agent.usage`), **and** the agent's
 own `raw` line beside them.
 
-A chat's stream carries one type a task's does not: **`agent.raw`**, for a line
+A **`chat.work`** chunk says that what the turn is [running](#running-work)
+changed. It carries `chat_id` and `turn_id` only: read `GET
+/v1/chats/{id}/work` again.
+
+It also carries one agent type a task's does not: **`agent.raw`**, for a line
 vincent's parsers do not model. A task leaves those to its transcript, but a
 chat has no timeline of steps beside its output, so a turn whose stream is all
 unmodeled lines would show nothing at all while it runs. `agent.result` and
@@ -4675,6 +4733,19 @@ The transcript is the attempt's JSONL file, ranged:
   earlier line of a failed subagent can return that subagent's finish as
   `agent.raw`: a failed finish line does not say it is a subagent's, so it is
   recognized from the lines before it.
+- `agent.task` is a command the CLI runs as a task of its own — a background
+  shell or a monitor — starting or ending, keyed by the `call_id` of the call
+  that started it. A start has `description` and `background`; an end has
+  `status` (the CLI's word: `completed`, `failed`, `stopped`), `summary` and
+  `duration_ms`. `nested` is `true` for a command a subagent started. Only
+  Claude Code produces it.
+- `agent.tool_use` entries carry `command: true` for a call that runs a shell
+  command. The whole command, its output and a subagent's report are never on a
+  record; [one call's details](#running-work) have them.
+- `vincent.work_finished` is vincent's own note in a chat turn's transcript: a
+  subagent or command, named by `call_id`, ran for `duration_ms`. For a
+  background command it also keeps `output`, its last 64 KiB, with `truncated`
+  when there was more.
 - `agent.plan` carries `items` (`[{text, completed}]`) and `plan_call_id` — the
   agent's running to-do list, **whole on every record** rather than as a delta,
   so a client that joins mid-run learns where the agent is. `agent.command_output`
@@ -4848,7 +4919,7 @@ task.github_pull_changed task.delivery_changed
 chat.created            chat.state_changed      chat.turn_changed
 chat.archived           chat.handed_off         chat.closed
 chat.queue_changed      chat.updated            chat.draft_changed
-chat.viewed
+chat.viewed             chat.work_changed
 task.deleted            chat.deleted
 task.restored
 issue.created           issue.updated           issue.state_changed
@@ -5021,6 +5092,10 @@ they need.
   `match.action: handoff_changed` fires on `handoff.item_changed`. An `issue.*` event a handoff caused
   carries `handoff_id` and `by: handoff`. [`POST /v1/handoffs`](#handoffs)
   creates one.
+- `chat.work_changed` carries the chat's fields plus `turn_id` and `waiting`:
+  the agent answered and the turn now waits on background work alone, or that
+  wait ended. It is not sent for each command; the per-chat stream's
+  `chat.work` chunk is.
 - `trigger.fired` carries `{ trigger_id, delivery_id, action }`, where `action`
   is the action type. The event's `project_id` is the trigger's project and its
   `task_id` is the task created or acted on, so `?project_id=` filters it and
@@ -5041,7 +5116,7 @@ they need.
 `agent.output`, `agent.tool_use`, `agent.tool_result`, `agent.thinking`,
 `agent.run_header`, `agent.plan`, `agent.command_output`, `agent.patch`,
 `agent.subagent_started`, `agent.subagent_progress`, `agent.subagent_finished`,
-`agent.skill`, `agent.conversation_reset`, `agent.usage` and `command.output`
+`agent.task`, `agent.skill`, `agent.conversation_reset`, `agent.usage` and `command.output`
 chunks stream on the
 **per-task** stream only and are **not** written to the events table. Their
 durable copy is the transcript file. `agent.input_echo`, like `agent.result`

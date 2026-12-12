@@ -225,6 +225,11 @@ var tuiOnlyClientCalls = map[string]string{
 	// The unread mark (task 165): opening a chat is a person looking at it,
 	// and a shell has no screen to look at it on. The route stays open to curl.
 	"MarkChatViewed": "a chat's unread mark; task 165 records a view when a person opens a chat in the TUI, and `POST /v1/chats/{id}/viewed` stays open to curl",
+	// The chat workspace's strip of running work and its details (task 175
+	// decision 12): a live view of a turn.
+	"ChatWork":     "the running-work strip; task 175 decision 12 — `curl` reaches GET /v1/chats/{id}/work",
+	"ChatCall":     "the subagent and command details; task 175 decision 12 — `vincent chat transcript --raw` prints the same record",
+	"StopChatWork": "stopping one background task; task 175 decision 12 — `curl` reaches POST /v1/chats/{id}/work/stop, and `vincent chat cancel` stops the turn",
 	// Transport, not capability: the SSE routes stay open to curl.
 	"StreamEvents": "live transport; subcommands poll (`task transcript -f`, `chat transcript -f`, `chat send`)",
 	"StreamTask":   "live transport; subcommands poll (`task transcript -f`, `chat transcript -f`, `chat send`)",

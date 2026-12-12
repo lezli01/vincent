@@ -1654,6 +1654,32 @@ Rejecting and accepting exist on a chat's diff only. A task's diff
 navigation and nothing else (§15). A side-by-side view is not built
 (task 169.10).
 
+#### Running work (added 2026-12-12, task 175)
+
+The daemon keeps, per live turn, what the turn is executing: every subagent
+and every shell command the **main loop** started and that has not ended. A
+command a subagent started belongs to that subagent's entry, and is listed on
+its own only once no subagent is left. Reads, edits and other tools are not
+work. `agent.WorkSet` derives the list from normalized events alone (§9.1), so
+the four dialects share one definition and each shows only what it reports.
+
+An entry is **blocking** while the main loop waits on it and **background**
+once it does not. At a `result` whatever was blocking is over; if background
+entries are left the turn is **waiting** (§9.2, task 133), until the main loop
+speaks again. The turn's state stays `running`: waiting is not a §5.5 state.
+
+The list is memory only. It describes a process this daemon holds, and a turn
+whose daemon died is `interrupted` with nothing left running. What outlives the
+turn is a transcript annotation, `vincent.work_finished`, written when an entry
+ends: `call_id`, `duration_ms`, and for a background command the last 64 KiB
+of what it printed, which no dialect puts on the stream. Work under one second
+with no such output gets no annotation. A call with no recorded ending, in a
+turn that has ended, reads as `stopped`.
+
+One background entry may be stopped without stopping the turn, where the run's
+handle is a `TaskController` (§9.1). Blocking work cannot: `cancel` stops the
+turn.
+
 #### Shell runs and images (added 2026-11-21, task 170, issue #1024)
 
 **Shell passthrough.** A human runs one command in a chat's workspace through
@@ -5437,6 +5463,21 @@ wrote with them — an ordinary message, a `/name` it could not resolve and an
 echoed answer are all this event (§9.2). Cursor is no longer the only source.*
 Neither is an unmodeled line. §9.7's "genuinely unmodeled lines stay `unknown`"
 still governs every line these two do not claim (task 124 decision 25).
+*Amended 2026-12-12 (task 175).* **`EventTask`** (`task`) reports a command the
+CLI runs as a task of its own, a background shell or a monitor, starting or
+ending. Like the subagent events it is the main loop's account, keyed by the
+starting call, and carries a `Task`: `CallID`, `TaskID`, `Description`,
+`Background`, `Nested` (a subagent started it), and on the ending a `Status`
+verbatim, a one-line `Summary` and a `Duration`. Only claude produces it.
+`ToolUse` gains `Command` (the whole command of a shell call, the adapter being
+what knows its CLI's shell tools) and `Prompt`; `ToolResult` gains `Body`,
+`ExitCode` and `Background`; `Subagent` gains `TaskID` and `Report`. The bodies
+among them stay off every §13.2 record and §13.3 chunk (T4.16); one call's
+details route reads them. A `RunHandle` may also implement **`TaskController`**,
+`StopTask` and `TaskOutput` by `TaskID`, returning `agent.ErrTaskControl` when
+the run cannot. Only claude's does (§9.2); for the others neither is offered,
+since killing the process to stop one task would be emulation.
+
 *Amended 2026-10-30 (task 138.15, issue #867):* copilot never produces `EventSkill`:
 on 1.0.105 `skill.invoked` never reaches stdout, and a `skill` tool call stays a
 `tool_use`. It does produce `EventInputEcho`, from the root agent's
@@ -5732,6 +5773,12 @@ resumed run as on a fresh one.
   a zero wait closes at the first `result`, so both end where they always did.
   codex and cursor have no background work and ignore the field. *Amended 2026-10-30 (task 138.15, review F1):*
   so does copilot (§9.9).
+  *Amended 2026-12-12 (task 175).* The open work is now reported, not only
+  counted: see the `local_bash` amendment below and §5.5 "Running work". When
+  the last open task went because vincent stopped it, stdin stays open for 3 s
+  rather than the whole window: the CLI wakes the model for a task that
+  finished and not for one that was stopped. A wake for another task that
+  finished at the same moment starts within that time and restores the window.
 - **No non-interactive quota surface** (*added 2026-08-24, task 026*). Against
   claude 2.1.241 the subcommands are `agents auth auto-mode doctor gateway
   import install mcp plugin project setup-token ultrareview update` — there is
@@ -5942,6 +5989,18 @@ recorded runs from 2.1.251 to 2.1.268, trimmed into
   `background_tasks_changed`, hook lines and every other `system` subtype.
   Background shells are out of scope; the phase 1 tolerant-parsing rule covers
   the rest.
+
+*Amended 2026-12-12 (task 175).* **Background commands are modeled.** Captured
+against 2.1.346 (`testdata/stream_task_control_2.1.346.jsonl`). A `local_bash`
+`task_started` line, which `Bash`'s `run_in_background` and `Monitor` both
+produce, and its `task_notification` are `EventTask` now, not `EventUnknown`;
+`owned_by_subagent: true` sets `Nested`. `task_updated`,
+`background_tasks_changed` and hook lines stay `EventUnknown`. The run's handle
+is a `TaskController` in input mode: two `control_request` subtypes on stdin,
+`stop_task` and `get_task_output`, each naming a `task_id` and answered by a
+`control_response`. The output is readable while the command runs and after it
+ends, for as long as the CLI process lives. A run outside input mode has no
+stdin to ask on and answers `ErrTaskControl`.
 
 *Amended 2026-09-19 (task 124.2, issue #498).* **Skill loads.** Pinned against
 claude 2.1.277 with this section's own input-mode argv, trimmed into
@@ -10551,7 +10610,8 @@ issue #1157*) on the chat workspace and both
 chats boards, are two more terms; *and 2026-11-20 (task 169 decision 3):*
 `chat_diff`, `alt+d` by default on the chat surface and `Typing` like the
 others pressed from the composer, is one more; *and 2026-12-12 (task 173):*
-`quick_copy`, `alt+y` by default on the chat and the Output pane, is one more;
+`quick_copy`, `alt+y` by default on the chat and the Output pane, is one more,
+*and (task 175)* `running_work`, `alt+j` by default on the chat, another;
 and `pause_all`, `Z` by default (*added
 2026-11-17, task 149*), is one more global. Every other key
 the TUI answers is fixed (§15). An override **replaces** the operation's
@@ -11190,6 +11250,18 @@ human: its absence does, and an MCP call is an agent's whatever it sends. It
 is best-effort attribution, not authentication (§16).
 
 ### 13.2 Endpoints
+
+*Amended 2026-12-12 (task 175):* three chat routes, none of them an MCP tool
+(§13.4): `GET /v1/chats/{id}/work` (`{turn_id, waiting, items[]}`), `POST
+/v1/chats/{id}/work/stop` (`{call_id}`, `204`; `409 invalid_state` when the
+call is not running or cannot be stopped alone), and `GET
+/v1/chats/{id}/turns/{seq}/call?call_id=`, one subagent or command whole:
+state, prompt or command, output or report, at most 64 KiB of output and 2000
+records. The call id travels in a query or a body, never the path: cursor's
+contain a newline. Chat bodies carry `waiting_on`, the number of background
+tasks a turn is waiting on, omitted at zero. Transcripts gain `agent.task`
+records, `command` on a shell call's tool entry and the
+`vincent.work_finished` annotation. Semantics are in §5.5, "Running work".
 
 *Amended 2026-11-21 (task 170):* new chat routes, none of them an MCP tool
 (§13.4): `POST/GET /v1/chats/{id}/shell`, `GET /v1/chats/{id}/shell/{run_id}`
@@ -13672,6 +13744,12 @@ reserved id to the merge, never to a shell — and its `env` records the side
 branch.
 
 ### 13.3 Events (SSE)
+
+*Amended 2026-12-12 (task 175):* `chat.work_changed` is a live turn starting or
+ending its wait on background work: the chat event's payload plus `turn_id` and
+`waiting`. It is durable because the chats board, which reads no chat's output,
+has to hear it; only that flip costs a row. Every other change of the list is a
+`chat.work` live chunk on the per-chat stream, carrying ids and no list.
 
 *Amended 2026-11-21 (task 170):* `chat.shell_changed` is published post-commit
 whenever a chat's shell run starts, ends or is marked or unmarked. Its payload
@@ -17293,6 +17371,26 @@ stream for the live tail.
    and `⌥⇧G`; `ctrl+` and a plain `shift+` stay words, and `tui.keys`, the
    binding editor and the note spell `alt+` on every platform.
 
+   *Amended 2026-12-12 (task 175), amending task 160 decision 4.* **Running
+   work.** While a turn runs, what it is executing (§5.5) is a strip of rows
+   between the spinner and the composer: at most four, then `+N more`, each
+   with a title, a subagent's last tool, `blocking` or `background`, and the
+   elapsed time. A blocking command gets a row after one second, so that quick
+   ones do not move the conversation. A row goes when its work ends. Waiting
+   on background work alone, the spinner reads `waiting on N background
+   tasks`, and the chats board's card `waiting · N background`. `alt+j`, the
+   rebindable operation `running_work` (`Typing`), hands the strip the
+   keyboard, and the spinner line names it: `↑`/`↓`/`k`/`j` move, `enter` opens the row, `x` asks to stop a
+   background one, `esc` or the key again gives the keyboard back. The strip
+   keeps it when its last row ends, saying so, because a press meant for a row
+   must not reach the draft. **The details are a pane swap** as the diff is:
+   two fixed lines, then the prompt, activity and report, or the command and
+   its output; re-read every 2 s while the work runs and left on the final
+   state after it. `esc` goes back to where the keyboard was. In conversation
+   focus `enter`, or a click, on a subagent's or a shell command's line opens
+   the same pane, and the line carries `›`; every other call still expands in
+   place. The subagent rail (task 109) is unchanged.
+
    *Amended 2026-11-20 (task 160, issue #1014).* **Conversation focus.** The
    composer holds the keyboard by default, no longer always: `ctrl+f` hands it
    to the conversation with a search line open, and `capturesInput` is false
@@ -20888,6 +20986,10 @@ It introduces no new key literal, so `keymap.fixed` gains rows and the catalog
 gains nothing; none of the five is nameable in `tui.keys`. `@` is never
 matched as a key at all — the draft is inspected after each composer update —
 and so no `keymap` operation, moved or not, can shadow it.
+
+*Amended 2026-12-12 (task 175).* Two more **fixed surfaces**: `chat work`, the
+strip of running work (`↑`/`↓`/`k`/`j`, `enter`, `x`, `esc`), and `chat call`,
+the details of one item (the scroll keys, `g`/`G`, `ctrl+r`, `x`, `esc`).
 
 *Amended 2026-11-20 (task 160, issue #1014).* The chat's conversation focus
 adds two **fixed surfaces** — `chat conversation`, carrying the line cursor

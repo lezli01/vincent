@@ -37,7 +37,7 @@ func TestOptionKeyWhileTyping(t *testing.T) {
 		{"bound, ASCII", optionKey('4', "$"), "$", "$", true},
 		{"bound, ASCII punctuation", optionKey('.', ";"), ";", ";", true},
 		{"unbound, ASCII", optionKey('q', "@"), "@", "@", true},
-		{"unbound, not ASCII", optionKey('j', "∆"), "∆", "∆", true},
+		{"unbound, not ASCII", optionKey('m', "µ"), "µ", "µ", true},
 		{"no text: Option is Alt already", optionKey('d', ""), "alt+d", "alt+d", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

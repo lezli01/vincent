@@ -160,6 +160,13 @@ not to reapply it; accept one and it is marked reviewed. See
 [`vincent chat diff`](reference/cli.md#vincent-chat-diff), or
 `GET /v1/chats/{id}/diff`.
 
+**See what a chat is running.** The subagents and shell commands a turn has out
+are listed above the composer, each with its elapsed time and whether the agent
+is waiting for it. `alt+j` moves into the list: open one to read its prompt,
+activity and report, or a command's output, and stop one background task on
+Claude Code without stopping the turn. See
+[Watching what a chat is running](guides/tui.md#watching-what-a-chat-is-running).
+
 **Run a command without leaving the chat.** `alt+x` opens a one-line shell
 prompt; the daemon runs the command in the chat's directory — the task's
 worktree or container for a chat on a task — under a fixed 2-minute timeout

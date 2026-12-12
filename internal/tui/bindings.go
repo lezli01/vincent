@@ -202,6 +202,12 @@ const (
 	// decision 3). Its own context for the conversation focus's reason: `x`
 	// would be typed in the composer, and rejects a hunk here.
 	ctxChatDiff bindingContext = "chat diff"
+	// ctxChatWork is the chat's strip of running subagents and commands
+	// holding the keyboard, and ctxChatCall the details of one of them in the
+	// conversation's place (task 175). Their own contexts for the diff pane's
+	// reason: `x` would be typed in the composer, and stops one here.
+	ctxChatWork bindingContext = "chat work"
+	ctxChatCall bindingContext = "chat call"
 	// ctxProjectPicker is the root's project picker (task 132.4). Its own
 	// context for the reason every popup has one: it owns the keyboard while
 	// it is up, and its enter switches the project rather than opening a row.
@@ -952,6 +958,20 @@ var bindings = []binding{
 	{op: keymap.Rewind, key: "alt+z", label: "rewind… — the chat's code, conversation or both to before a turn, picked from a list (tab picks which)", scope: scopePanel, context: ctxChat, hint: "alt+z rewind", priority: 21},
 	// #1078: a direct key into the conversation, named in the footer.
 	{op: keymap.Conversation, key: "alt+o", label: "move the keyboard into the conversation — expand tool calls, jump between prompts, attach a shell card (alt+o or esc comes back)", scope: scopePanel, context: ctxChat, hint: "alt+o conversation", priority: 4},
+	// Offered only while something runs: chatView.liveBindings drops it
+	// otherwise (task 175).
+	{op: keymap.RunningWork, key: "alt+j", label: "move the keyboard into the running subagents and commands — open one's details or stop it (alt+j or esc comes back)", scope: scopePanel, context: ctxChat, hint: "alt+j running", priority: 4},
+	{key: "down", label: "move between the running subagents and commands (↑/↓ or j/k)", scope: scopePanel, context: ctxChatWork, hint: "↑/↓ move", priority: 1},
+	{key: "enter", label: "show the selected subagent or command whole, in place of the conversation", scope: scopePanel, context: ctxChatWork, hint: "enter details", priority: 2},
+	{key: "x", label: "stop the selected background task and let the turn go on (asks first)", scope: scopePanel, context: ctxChatWork, hint: "x stop", priority: 3},
+	{key: "esc", label: "give the keyboard back to the composer, everything still running", scope: scopePanel, context: ctxChatWork, hint: "esc compose", priority: 4},
+	{op: keymap.RunningWork, key: "alt+j", label: "leave the running subagents and commands, as esc does", scope: scopePanel, context: ctxChatWork, priority: 5},
+	{key: "down", label: "scroll the details one line (↑/↓ or j/k)", scope: scopePanel, context: ctxChatCall, hint: "↑/↓ scroll", priority: 1},
+	{key: "pgdown", label: "page the details (pgup goes back)", scope: scopePanel, context: ctxChatCall, hint: "pgup/pgdn page", priority: 3},
+	{key: "G", label: "jump to the end of the details and follow them (g jumps to the start)", scope: scopePanel, context: ctxChatCall, hint: "g/G ends", priority: 5},
+	{key: "x", label: "stop this background task and let the turn go on (asks first)", scope: scopePanel, context: ctxChatCall, hint: "x stop", priority: 4},
+	{key: chatExpandKey, label: "cycle how much of the subagent's activity is shown", scope: scopePanel, context: ctxChatCall, hint: "ctrl+r more", priority: 6},
+	{key: "esc", label: "close the details and go back to where they were opened", scope: scopePanel, context: ctxChatCall, hint: "esc back", priority: 2},
 	{op: keymap.ChatDiff, key: "alt+d", label: "show the chat's diff in place of the conversation, to review it hunk by hunk (esc comes back, the draft untouched)", scope: scopePanel, context: ctxChat, hint: "alt+d diff", priority: 21},
 	{key: "]", label: "move to the next hunk ([ the previous), opening the file it is in", scope: scopePanel, context: ctxChatDiff, hint: "]/[ hunk", priority: 1},
 	{key: "x", label: "reject the selected hunk (asks first): it is reverted in the chat's directory and a note for the agent opens your draft", scope: scopePanel, context: ctxChatDiff, hint: "x reject", priority: 2},
@@ -975,7 +995,7 @@ var bindings = []binding{
 	{op: keymap.ChatDiff, key: "alt+d", label: "go back to the conversation, as esc does — the key that opened the diff closes it", scope: scopePanel, context: ctxChatDiff, priority: 16},
 	{key: "down", label: "move the line cursor (j/k and ↑/↓)", scope: scopePanel, context: ctxChatConversation, hint: "j/k move", priority: 1},
 	{op: keymap.Conversation, key: "alt+o", label: "give the keyboard back to the composer (esc and i too)", scope: scopePanel, context: ctxChatConversation, priority: 12},
-	{key: "enter", label: "expand or fold the tool call or shell output under the cursor — it draws as at verbose, the level stays", scope: scopePanel, context: ctxChatConversation, hint: "enter expand", priority: 2},
+	{key: "enter", label: "open the subagent or command under the cursor whole; expand or fold any other tool call or shell output in place", scope: scopePanel, context: ctxChatConversation, hint: "enter expand", priority: 2},
 	{op: keymap.Filter, key: "/", label: "search the conversation again", scope: scopePanel, context: ctxChatConversation, hint: "/ search", priority: 3, term: termFilter},
 	{key: "n", label: "the next match (N the previous); both wrap", scope: scopePanel, context: ctxChatConversation, hint: "n/N match", priority: 4},
 	{key: "}", label: "jump to the next prompt you sent ({ the previous)", scope: scopePanel, context: ctxChatConversation, hint: "{/} prompt", priority: 5},

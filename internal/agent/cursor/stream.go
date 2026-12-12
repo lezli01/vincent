@@ -139,6 +139,7 @@ func (s *stream) parse(raw []byte) agent.Event {
 						Name:    name,
 						Summary: callSummary(payload),
 						CallID:  line.CallID,
+						Command: shellCommand(name, payload),
 					}},
 					Raw: raw,
 				}
@@ -241,7 +242,37 @@ func completedResult(name, callID string, payload json.RawMessage) agent.ToolRes
 		return res
 	}
 	res.Summary = successSummary(wrapper.Result.Success)
+	if name == shellTool {
+		var out struct {
+			ExitCode *int   `json:"exitCode"`
+			Output   string `json:"interleavedOutput"`
+			Stdout   string `json:"stdout"`
+			Stderr   string `json:"stderr"`
+		}
+		if json.Unmarshal(wrapper.Result.Success, &out) == nil {
+			res.ExitCode, res.Body = out.ExitCode, out.Output
+			if res.Body == "" {
+				res.Body = out.Stdout + out.Stderr
+			}
+		}
+	}
 	return res
+}
+
+// shellTool is the normalized name of cursor's `shellToolCall`.
+const shellTool = "shell"
+
+// shellCommand is the whole command a shell call runs, "" for another tool.
+func shellCommand(name string, payload json.RawMessage) string {
+	var call struct {
+		Args struct {
+			Command string `json:"command"`
+		} `json:"args"`
+	}
+	if name != shellTool || json.Unmarshal(payload, &call) != nil {
+		return ""
+	}
+	return call.Args.Command
 }
 
 // successSummary describes what a successful call did. An edit reports the

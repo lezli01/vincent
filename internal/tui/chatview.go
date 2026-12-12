@@ -330,6 +330,10 @@ type chatView struct {
 	// open it is drawn where the conversation is and holds the keyboard.
 	diff chatDiffState
 
+	// work is what the live turn is executing and the details of one of its
+	// calls (task 175, chatwork.go).
+	work chatWorkState
+
 	// shell is the shell passthrough (task 170, chatshell.go): the prompt,
 	// the chat's runs and their output, drawn as cards in the conversation.
 	shell chatShellState
@@ -403,6 +407,9 @@ func (v *chatView) capturesInput() bool {
 		// decision 3), exactly as the conversation focus's are — but for its
 		// search line while it is typed (#1163).
 		return v.diff.pane.find.typing
+	}
+	if v.work.focus || v.work.call.open {
+		return false // single letters, as the conversation focus's are
 	}
 	if v.convFocus {
 		return v.search.typing
@@ -493,6 +500,10 @@ func (v *chatView) bindingContext() bindingContext {
 		return ctxForm
 	case v.shell.prompt:
 		return ctxChatShell
+	case v.work.call.open:
+		return ctxChatCall
+	case v.work.focus:
+		return ctxChatWork
 	case v.diff.open && v.diff.rejectAsk == nil && v.diff.pane.find.active():
 		// The task Diff's search layer (#1163), with its keys.
 		return ctxPaneFind
@@ -549,12 +560,13 @@ func (v *chatView) openAt(id int64, seq int) tea.Cmd {
 	v.convFocus, v.cursor, v.search = false, 0, chatSearchState{}
 	v.newLines, v.grew = 0, false
 	v.resetDiff()
+	v.resetWork()
 	v.landSeq = seq
 	if seq > 0 {
 		v.following = false
 	}
 	// The `changes` row is read alongside the open (task 169 decision 10).
-	return tea.Batch(leave, v.loadCmd(), v.streamCmd(), v.loadAgentsCmd(), v.markViewedCmd(), v.diffStatCmd(), v.shellRunsCmd())
+	return tea.Batch(leave, v.loadCmd(), v.streamCmd(), v.loadAgentsCmd(), v.markViewedCmd(), v.diffStatCmd(), v.shellRunsCmd(), v.workCmd())
 }
 
 // landFetch asks for the landing turn's transcript, which the load's own
@@ -667,7 +679,7 @@ func (v *chatView) updateMsg(msg tea.Msg) (panel, tea.Cmd) {
 		return v, cmd
 	case viewActivatedMsg:
 		if msg.id == viewChat && v.chatID != 0 {
-			return v, tea.Batch(v.loadCmd(), v.shellRunsCmd())
+			return v, tea.Batch(v.loadCmd(), v.shellRunsCmd(), v.workCmd(), v.callFetchCmd())
 		}
 		return v, nil
 	case chatLoadedMsg:
@@ -685,6 +697,17 @@ func (v *chatView) updateMsg(msg tea.Msg) (panel, tea.Cmd) {
 			diff = v.turnEndedDiff()
 		}
 		return v, tea.Batch(v.fetchTranscripts(), v.landFetch(), mark, diff, v.compareOfCmd())
+	case chatWorkMsg:
+		return v, v.applyWork(msg)
+	case chatCallMsg:
+		return v, v.applyCall(msg)
+	case chatCallTickMsg:
+		if msg.gen == v.work.call.gen {
+			return v, v.callFetchCmd()
+		}
+		return v, nil
+	case chatWorkStoppedMsg:
+		return v, v.applyWorkStopped(msg)
 	case chatDiffMsg:
 		v.applyDiff(msg)
 		return v, nil
@@ -823,7 +846,7 @@ func (v *chatView) updateMsg(msg tea.Msg) (panel, tea.Cmd) {
 		// still running.
 		v.ticking = false
 		v.frame++
-		return v, nil
+		return v, v.refreshWork()
 	case tea.MouseMotionMsg:
 		return v, v.updateMotion(msg)
 	case tea.MouseReleaseMsg:
@@ -869,6 +892,16 @@ func (v *chatView) updateWheel(msg tea.MouseWheelMsg) tea.Cmd {
 	// that scrolled the page behind it would move the rows out from under
 	// the reader's eye. It scrolls again the moment the list closes.
 	if v.form != nil || v.skills.open || v.files.open {
+		return nil
+	}
+	if v.work.call.open {
+		if c := &v.work.call; msg.Button == tea.MouseWheelUp {
+			c.vp.ScrollUp(1)
+			c.following = false
+		} else {
+			c.vp.ScrollDown(1)
+			c.following = c.vp.AtBottom()
+		}
 		return nil
 	}
 	if v.diff.open {
@@ -1169,7 +1202,7 @@ func (v *chatView) applyChatNote(msg chatNoteMsg) tea.Cmd {
 			// open's load and this subscription start together, and a turn
 			// that ended between that load's answer and this connect sent
 			// its event to nobody — the stream only carries what comes after.
-			return tea.Batch(next, v.loadCmd(), v.shellRunsCmd())
+			return tea.Batch(next, v.loadCmd(), v.shellRunsCmd(), v.workCmd())
 		}
 	case apiclient.EventNote:
 		if note.Event.Type == chatDraftChangedEvent {
@@ -1181,6 +1214,9 @@ func (v *chatView) applyChatNote(msg chatNoteMsg) tea.Cmd {
 			// Only a shell run moved (task 170): re-read the runs, not the
 			// whole chat.
 			return tea.Batch(next, v.shellRunsCmd())
+		}
+		if note.Event.Type == apiclient.EventChatWork {
+			return tea.Batch(next, v.workCmd())
 		}
 		if strings.HasPrefix(note.Event.Type, "chat.") {
 			// The daemon invalidates a chat's skill listing when a turn ends
@@ -1198,6 +1234,10 @@ func (v *chatView) applyChatNote(msg chatNoteMsg) tea.Cmd {
 			return tea.Batch(next, v.loadCmd())
 		}
 	case apiclient.OutputNote:
+		if note.Type == apiclient.ChatWorkChunk {
+			// Not a line of the turn: what it is executing moved (task 175).
+			return tea.Batch(next, v.workCmd())
+		}
 		// The seam: a chunk at or before the offset the transcript fetch
 		// reported is one the fetch already returned. Dropping it here is
 		// what keeps the tail from double-printing a line across a reconnect
@@ -1349,7 +1389,7 @@ func (v *chatView) updateKey(msg tea.KeyPressMsg) (panel, tea.Cmd) {
 		// the popup owns the keyboard, and a `y` meant for the prompt must
 		// not be read as an answer to something else later.
 		v.closing, v.compacting, v.raising, v.picker, v.rewind = false, false, false, nil, nil
-		v.clearingQueue = false
+		v.clearingQueue, v.work.ask = false, nil
 		cmd, exit := v.form.updateWith(msg, v.answerCmd)
 		if exit {
 			// Put away, not dropped (issue #801 F7): alt+a brings it back
@@ -1410,6 +1450,9 @@ func (v *chatView) updateKey(msg tea.KeyPressMsg) (panel, tea.Cmd) {
 		}
 		return v, nil
 	}
+	if v.work.ask != nil {
+		return v, v.answerStopWork(msg.String())
+	}
 	if v.picker != nil {
 		return v, v.updatePickerKey(msg)
 	}
@@ -1425,6 +1468,13 @@ func (v *chatView) updateKey(msg tea.KeyPressMsg) (panel, tea.Cmd) {
 		// The shell prompt owns every key while it is up (task 170), as
 		// the search line does.
 		return v, v.updateShellPromptKey(msg)
+	}
+	if v.work.call.open {
+		v.updateCallKey(msg)
+		return v, nil
+	}
+	if v.work.focus {
+		return v, v.updateWorkKey(msg)
 	}
 	if v.diff.open {
 		// The diff pane holds the keyboard while it is up (task 169
@@ -1499,6 +1549,10 @@ func (v *chatView) updateKey(msg tea.KeyPressMsg) (panel, tea.Cmd) {
 	}
 	if key := opKey(keymap.ChatDiff); key != "" && msg.String() == key {
 		return v, v.openDiff()
+	}
+	if key := opKey(keymap.RunningWork); key != "" && msg.String() == key {
+		v.focusWork()
+		return v, nil
 	}
 	if key := opKey(keymap.Conversation); key != "" && msg.String() == key {
 		v.focusConversation()
@@ -2454,7 +2508,7 @@ func (v *chatView) liveBindings(rows []binding) []binding {
 	closable := v.chat != nil && v.chat.LinkedTaskID != nil || onIssue
 	free := v.chat != nil && v.chat.LinkedTaskID == nil
 	ended := v.chat == nil || chatstate.Terminal(chatstate.State(v.chat.State))
-	owned := v.closing || v.compacting || v.raising || v.clearingQueue || v.picker != nil || v.rewind != nil || v.form != nil
+	owned := v.closing || v.compacting || v.raising || v.clearingQueue || v.work.ask != nil || v.picker != nil || v.rewind != nil || v.form != nil
 	live := v.chat != nil && (v.chat.State == string(chatstate.Running) || v.chat.State == string(chatstate.AwaitingInput))
 	running := v.chat != nil && v.chat.State == string(chatstate.Running)
 	out := make([]binding, 0, len(rows))
@@ -2474,6 +2528,7 @@ func (v *chatView) liveBindings(rows []binding) []binding {
 			b.key == "tab" && ended,
 			b.key == "alt+a" && v.formAway == nil,
 			b.key == "enter" && ended,
+			b.op == keymap.RunningWork && (len(v.workShown()) == 0 || owned),
 			b.op == keymap.Steer && (!running || owned),
 			b.op == keymap.ShellCommand && (!v.shellAvailable() || owned),
 			// Not offered on a closed chat (task 167 decision 8), and nor

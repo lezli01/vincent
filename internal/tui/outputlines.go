@@ -331,6 +331,22 @@ const (
 	recSubagentFinished = "agent.subagent_finished"
 )
 
+// recTask is a background shell command starting or ending outside its own
+// call (task 175), and recWorkFinished vincent's note of how long a call ran
+// and what a background command printed. The note is the details pane's and
+// never a line; of recTask, only the end of a command nothing waited for is.
+const (
+	recTask         = "agent.task"
+	recWorkFinished = "vincent.work_finished"
+)
+
+// taskEnded is a recTask that gets a line: the end of a background command
+// the main loop started. One the agent waited on has its outcome under its
+// call, and a subagent's own is the subagent's business.
+func taskEnded(rec apiclient.TranscriptRecord) bool {
+	return rec.Type == recTask && rec.Background && !rec.Nested && rec.Status != ""
+}
+
 // recInputEcho is the CLI's echo of the prompt vincent wrote to its stdin
 // (task 124.2). It carries nothing: the prompt is already on screen as the
 // chat's own message or the step's prompt.
@@ -1049,6 +1065,15 @@ type lineOpts struct {
 	// labels draws the copy and run labels on a finished code block's
 	// header (task 173).
 	labels codeLabels
+	// details is the calls whose lines open the details pane instead of
+	// expanding in place (task 175), by call id.
+	details map[string]string
+}
+
+// hasDetails reports whether a call opens the details pane.
+func (o lineOpts) hasDetails(call string) bool {
+	_, ok := o.details[call]
+	return ok
 }
 
 // recordCall is the tool call a record belongs to: a tool_use's or a
@@ -1061,6 +1086,15 @@ func recordCall(rec apiclient.TranscriptRecord) string {
 		return rec.Results[0].CallID
 	}
 	return rec.CallID
+}
+
+// detailCall is the call a line of rec opens in the details pane, "" for a
+// record with none: a subagent's own lines stay lines.
+func (o lineOpts) detailCall(rec apiclient.TranscriptRecord) string {
+	if call := recordCall(rec); o.hasDetails(call) {
+		return call
+	}
+	return ""
 }
 
 // isExpanded applies opts.expanded to one record, checking every call a
@@ -1080,6 +1114,15 @@ func (o lineOpts) isExpanded(rec apiclient.TranscriptRecord, seq int64) bool {
 		}
 	}
 	return o.expanded(rec.CallID, seq)
+}
+
+// detailsAffordance is the segment a line that opens the details pane carries.
+func (o lineOpts) detailsAffordance() segment {
+	glyph := " ›"
+	if o.expandHint != "" {
+		glyph += " (" + o.expandHint + " opens)"
+	}
+	return segment{text: glyph, style: styleDim}
 }
 
 // expandAffordance is the ▸/▾ segment a check line or an expanded call's
@@ -1252,7 +1295,9 @@ func outputLinesAt(records []apiclient.TranscriptRecord, seqs []int64, level out
 				enter("")
 				for _, t := range rec.Tools {
 					pl := checks.line(t)
-					if opts.expanded != nil {
+					if opts.hasDetails(t.CallID) && !open {
+						pl.segs = append(pl.segs, opts.detailsAffordance())
+					} else if opts.expanded != nil {
 						pl.segs = append(pl.segs, opts.expandAffordance(open))
 					}
 					fromCall(seqAt(seqs, i), t.CallID, wrapMarked(pl, width))
@@ -1303,7 +1348,7 @@ func outputLinesAt(records []apiclient.TranscriptRecord, seqs []int64, level out
 			continue
 		}
 		if rec.Type == recSubagentStarted || rec.Type == recSubagentProgress || rec.Type == recInputEcho ||
-			drawnAtCall(rec, skills) {
+			rec.Type == recWorkFinished || (rec.Type == recTask && !taskEnded(rec)) || drawnAtCall(rec, skills) {
 			// Never a line, and not a break in a run of unrecognized lines
 			// either: these were such lines until tasks 109 and 124.2
 			// modeled them. A skill load drawn at its call already has its
@@ -1364,9 +1409,19 @@ func outputLinesAt(records []apiclient.TranscriptRecord, seqs []int64, level out
 				continue
 			}
 			rail = ""
-			fromRecord(seqAt(seqs, i), railed(true, wrapMarked(
+			fromCall(seqAt(seqs, i), opts.detailCall(rec), railed(true, wrapMarked(
 				subagentFinishedLine(rec, subagentLabel(labels, rec.CallID)),
 				max(width-cols(gutterRail), 1))))
+			lastWasOutput = false
+			continue
+		}
+		if rec.Type == recTask {
+			if level == levelQuiet {
+				continue
+			}
+			rail = ""
+			fromCall(seqAt(seqs, i), opts.detailCall(rec), wrapMarked(
+				subagentFinishedLine(rec, firstNonEmpty(oneLine(rec.Description), "command")), width))
 			lastWasOutput = false
 			continue
 		}
@@ -1420,7 +1475,7 @@ func outputLinesAt(records []apiclient.TranscriptRecord, seqs []int64, level out
 				sawOutput = true
 			}
 		}
-		fromRecord(seqAt(seqs, i), railed(enter(parent), wrapMarked(pl, recWidth)))
+		fromCall(seqAt(seqs, i), opts.detailCall(rec), railed(enter(parent), wrapMarked(pl, recWidth)))
 		lastWasOutput = pl.isOutput
 	}
 	flushRaw()

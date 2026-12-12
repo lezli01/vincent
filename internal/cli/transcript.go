@@ -296,6 +296,15 @@ func (p *transcriptPrinter) write(rec apiclient.TranscriptRecord) error {
 		// Never a line (task 109): the start names the rail label, and
 		// progress arrives after every few of the subagent's lines.
 		return nil
+	case rec.Type == "agent.task" && (!rec.Background || rec.Nested || rec.Status == ""), rec.Type == "vincent.work_finished":
+		// A command's start is its call's own line, and one the agent waited
+		// on, or a subagent started, ends on its own outcome's (task 175).
+		return nil
+	case rec.Type == "agent.task":
+		p.rail = ""
+		_, err := fmt.Fprintln(p.out, strings.TrimPrefix(
+			renderTranscriptSubagentFinished(rec, firstNonEmpty(strings.Join(strings.Fields(rec.Description), " "), "command")), transcriptRail))
+		return err
 	case rec.Type == "agent.subagent_finished":
 		p.rail = ""
 		_, err := fmt.Fprintln(p.out, renderTranscriptSubagentFinished(rec, p.label(rec.CallID)))

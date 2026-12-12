@@ -809,6 +809,19 @@ jobs:
         shell: bash
         run: ./scripts/171-gate.sh
 
+      # 175: what a chat's live turn is running (task 175; §5.5, §9.2,
+      # §13.2) — the list and `waiting_on` while the turn waits on two
+      # background commands, a running command's output read from the agent,
+      # the refusals, one command stopped without the turn, and the last one
+      # stopped letting it end. The matrix earns its place because the stop
+      # and the read travel on the agent's retained stdin, which each OS
+      # pipes its own way. Group 2, the fewest gates; move it if a measured
+      # run says otherwise.
+      - name: 175 gate (what a chat is running)
+        if: contains(matrix.groups, 2)
+        shell: bash
+        run: ./scripts/175-gate.sh
+
   gates:
     needs: [changes, gate-group]
     if: always()

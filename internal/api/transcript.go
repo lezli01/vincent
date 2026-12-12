@@ -118,6 +118,9 @@ type normalizedLine struct {
 	ToolUses     int    `json:"tool_uses,omitempty"`
 	TotalTokens  int64  `json:"total_tokens,omitempty"`
 	LastTool     string `json:"last_tool,omitempty"`
+	// Nested marks an agent.task record for a command a subagent started
+	// (task 175). The record's other fields are the subagent records' own.
+	Nested bool `json:"nested,omitempty"`
 	// WorkDir and AvailableTools are the agent.run_header record (task 066):
 	// where the CLI said it was running and what it said it could reach.
 	// The tool list cannot ride on `tools` — that is agent.tool_use's
@@ -218,13 +221,16 @@ type toolLine struct {
 	Name    string `json:"name"`
 	Summary string `json:"summary,omitempty"`
 	CallID  string `json:"call_id,omitempty"`
+	// Command marks a call that ran a shell command (task 175), so a client
+	// can tell one from another tool without knowing each CLI's tool names.
+	Command bool `json:"command,omitempty"`
 }
 
 // toolLines maps normalized tool uses onto their wire shape.
 func toolLines(tools []agent.ToolUse) []toolLine {
 	out := make([]toolLine, 0, len(tools))
 	for _, t := range tools {
-		out = append(out, toolLine{Name: t.Name, Summary: t.Summary, CallID: t.CallID})
+		out = append(out, toolLine{Name: t.Name, Summary: t.Summary, CallID: t.CallID, Command: t.Command != ""})
 	}
 	return out
 }
@@ -401,6 +407,18 @@ func normalizedRecord(ev agent.Event, raw []byte) normalizedLine {
 			out.TotalTokens = s.TotalTokens
 			out.DurationMS = s.Duration.Milliseconds()
 			out.LastTool = s.LastTool
+		}
+		return out
+	case agent.EventTask:
+		out := normalizedLine{Type: "agent.task"}
+		if t := ev.Task; t != nil {
+			out.CallID = t.CallID
+			out.Description = t.Description
+			out.Background = t.Background
+			out.Nested = t.Nested
+			out.Status = t.Status
+			out.Summary = t.Summary
+			out.DurationMS = t.Duration.Milliseconds()
 		}
 		return out
 	case agent.EventSkill:

@@ -111,16 +111,23 @@ func (v *chatView) conversationUnder(head []string, width, height int) string {
 	lines := make([]string, 0, len(head)+room+len(foot))
 	lines = append(lines, head...)
 	var body []string
-	if v.diff.open {
+	switch {
+	case v.work.call.open:
+		// The other pane swap (task 175): one subagent or command, whole.
+		body = v.callBody(width, room)
+	case v.diff.open:
 		// The pane swap (task 169 decision 3): the diff is drawn where the
 		// conversation is, under the same head and over the same composer.
 		body = v.diffBody(width, room)
-	} else {
+	default:
 		body = strings.Split(v.bodyView(width, room), "\n")
 	}
 	// Where the body is, relative to this content's origin: its first row
 	// is under head (review F2). The caller shifts it to the screen.
-	v.convHit = chatConvHit{x0: 0, x1: width, y0: len(head), rows: room, edgeY: -1}
+	v.convHit = chatConvHit{x0: 0, x1: width, y0: len(head), rows: room, edgeY: -1, workY: -1}
+	if at := v.workRowsAt(foot); v.form == nil && at >= 0 {
+		v.convHit.workY = len(head) + room + at
+	}
 	if label := v.edgeLabel(); label != "" && !v.sideShown(v.termW) && len(body) > 0 {
 		// No pane edge to sit on without the workspace: the label takes the
 		// right end of the body's last row.
@@ -494,7 +501,7 @@ func (v *chatView) bodyLinesAt(width int) ([]string, []lineAnchor) {
 			body, at := outputLinesAt(recs, v.recordSeqs(t.Seq), level, width,
 				lineOpts{
 					expandKey: chatExpandKey, raw: raw, hyperlinks: links, cache: &v.mdcache, toolChecks: true, hideRaw: true,
-					expanded: v.expandedFor(t.Seq), expandHint: hint, labels: labels,
+					expanded: v.expandedFor(t.Seq), expandHint: hint, labels: labels, details: detailCalls(recs),
 				})
 			lines = append(lines, body...)
 			for _, a := range at {
@@ -619,6 +626,8 @@ func (v *chatView) noteLines(width int) []string {
 		text, style, keys = v.compactQuestion(), styleWarn, chatCloseAnswers
 	case v.raising && v.chat != nil:
 		text, style, keys = v.raiseQuestion(), styleWarn, chatCloseAnswers
+	case v.work.ask != nil:
+		text, style, keys = "stop “"+ansi.Truncate(v.work.ask.title, 60, "…")+"”? the turn goes on", styleWarn, chatCloseAnswers
 	case v.clearingQueue && v.chat != nil:
 		// Keys first (#1162): the question is short, so they lead.
 		text, style = v.clearQueueQuestion(), styleWarn
@@ -756,8 +765,10 @@ func (v *chatView) footerLines(width, height int) []string {
 	// never exist and must not be drawn as pending. This draws only for a turn
 	// the daemon has in `running`, so the two never apply to the same turn.
 	if turn := v.runningTurn(); turn != nil {
-		out = append(out, " "+styleDim.Render(ProgressLabel(v.frame, v.now().Sub(turn.StartedAt))))
+		out = append(out, " "+styleDim.Render(v.progressLine(v.now().Sub(turn.StartedAt))+v.workHint()))
 	}
+	// What the turn is executing (task 175), right under the line it explains.
+	out = append(out, v.workLines(width)...)
 	// The skill list sits between the note line and the composer (task
 	// 124.13), one slice element per rendered line and its height spent out
 	// of the body's budget — a list that opened is a body that shrank, not a

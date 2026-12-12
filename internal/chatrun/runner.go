@@ -273,6 +273,8 @@ type liveTurn struct {
 	// Buffered so Answer never blocks on a loop that is between selects, and
 	// depth 1 because a coalesced wake is still a wake.
 	answered chan struct{}
+	// work is what the turn is executing right now (task 175, work.go).
+	work turnWork
 }
 
 // New returns a runner over deps.
@@ -1007,6 +1009,11 @@ func (r *Runner) consume(
 	stopTimer(wait)
 	defer wait.Stop()
 	parked := false
+	// The output of background commands that ended is read beside the loop;
+	// each read ends with the stream at the latest, and the transcript must
+	// outlive them all.
+	var captures sync.WaitGroup
+	defer captures.Wait()
 	for {
 		select {
 		case <-ctx.Done():
@@ -1044,6 +1051,7 @@ func (r *Runner) consume(
 				return
 			}
 			r.record(chat, turn, tr, ev)
+			r.observeWork(live, chat, turn, ev, tr, &captures)
 			if tr.Exceeded() {
 				r.deps.Logger.Warn("chat transcript hit its cap",
 					"chat", chat.ID, "turn", turn.ID,
@@ -1081,7 +1089,7 @@ func (r *Runner) consume(
 			case agent.EventUsage, agent.EventResult, agent.EventOutput, agent.EventToolUse,
 				agent.EventToolResult, agent.EventThinking,
 				agent.EventPlan, agent.EventCommandOutput,
-				agent.EventSubagentStarted, agent.EventSubagentProgress, agent.EventSubagentFinished,
+				agent.EventSubagentStarted, agent.EventSubagentProgress, agent.EventSubagentFinished, agent.EventTask,
 				agent.EventError, agent.EventUnknown:
 				// Rendering is the client's job: every one of these is already
 				// in the transcript and on the stream, and internal/tui's

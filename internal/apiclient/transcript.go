@@ -65,6 +65,10 @@ type TranscriptRecord struct {
 	ToolUses     int    `json:"tool_uses"`
 	TotalTokens  int64  `json:"total_tokens"`
 	LastTool     string `json:"last_tool"`
+	// Nested marks an agent.task record — a shell command running in the
+	// background, with Description, Status, Summary and CallID as above —
+	// for a command a subagent started.
+	Nested bool `json:"nested"`
 	// WorkDir and AvailableTools are the agent.run_header record: what the
 	// CLI announced about the run before starting it.
 	WorkDir        string   `json:"work_dir"`
@@ -151,6 +155,8 @@ type TranscriptTool struct {
 	Name    string `json:"name"`
 	Summary string `json:"summary"`
 	CallID  string `json:"call_id"`
+	// Command marks a call that ran a shell command.
+	Command bool `json:"command"`
 }
 
 // TranscriptToolResult is one tool invocation's outcome. Summary says what
@@ -270,6 +276,16 @@ func (c *Client) transcriptAt(ctx context.Context, path string) (resp *http.Resp
 	return resp, nextOffset, nil
 }
 
+// decodeRecord reads one normalized record, keeping its raw form.
+func decodeRecord(line []byte) (TranscriptRecord, bool) {
+	var rec TranscriptRecord
+	if json.Unmarshal(line, &rec) != nil || rec.Type == "" {
+		return rec, false
+	}
+	rec.Raw = json.RawMessage(line)
+	return rec, true
+}
+
 // decodeTranscript reads NDJSON records, tolerating a record it cannot parse
 // rather than losing the whole fetch to one bad line.
 func decodeTranscript(body io.Reader) ([]TranscriptRecord, error) {
@@ -278,9 +294,7 @@ func decodeTranscript(body io.Reader) ([]TranscriptRecord, error) {
 	for {
 		line, err := br.ReadBytes('\n')
 		if len(line) > 0 {
-			var rec TranscriptRecord
-			if json.Unmarshal(line, &rec) == nil && rec.Type != "" {
-				rec.Raw = json.RawMessage(line)
+			if rec, ok := decodeRecord(line); ok {
 				out = append(out, rec)
 			}
 		}

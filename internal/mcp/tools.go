@@ -238,6 +238,12 @@ var Excluded = []Route{
 	{Method: http.MethodPost, Path: "/v1/chats/{id}/diff/reject"},
 	{Method: http.MethodPost, Path: "/v1/chats/{id}/diff/accept"},
 	{Method: http.MethodPost, Path: "/v1/chats/{id}/diff/unaccept"},
+	// What a chat's live turn is executing (task 175) is a person watching an
+	// agent work; an agent that could stop another's subagent or command
+	// would be interfering with a turn nobody asked it to touch.
+	{Method: http.MethodGet, Path: "/v1/chats/{id}/work"},
+	{Method: http.MethodPost, Path: "/v1/chats/{id}/work/stop"},
+	{Method: http.MethodGet, Path: "/v1/chats/{id}/turns/{seq}/call"},
 	// A chat's shell passthrough and image attachments (task 170) are a
 	// human's: the shell is theirs to run beside the agent, and an agent
 	// that could mark a run's output for the next prompt, or upload an

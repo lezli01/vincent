@@ -47,6 +47,11 @@ type streamLine struct {
 	Status       string `json:"status"`
 	Summary      string `json:"summary"`
 	LastToolName string `json:"last_tool_name"`
+	// TaskID is the CLI's id for the work, which stop_task and
+	// get_task_output take; OwnedBySubagent marks a shell a subagent started
+	// (task 175). A shell's end carries its wall clock on DurationMS below.
+	TaskID          string `json:"task_id"`
+	OwnedBySubagent bool   `json:"owned_by_subagent"`
 	// CWD, Tools and Skills are the `system`/`init` line's payload — the run
 	// header (tasks 066, 124.16). They appear on no other line type.
 	//
@@ -149,6 +154,9 @@ type streamToolUseResult struct {
 	// what arms the parser for the skill's body on the next line; the tool's
 	// name is never consulted.
 	CommandName string `json:"commandName"`
+	// BackgroundTaskID is set on a `Bash` call that returned while its
+	// command runs on (task 175, captured against 2.1.289).
+	BackgroundTaskID string `json:"backgroundTaskId"`
 	// StructuredPatch is what an `Edit`, or a `Write` of type `update`,
 	// changed (task 110). An `Edit`'s payload carries no `type` at all, and a
 	// `Write` of type `create` always sends this empty.
@@ -306,6 +314,10 @@ func (a *Adapter) NewLineParser() agent.LineParser { return new(streamParser).pa
 // The zero value is ready to use. A parser belongs to one stream.
 type streamParser struct {
 	subagents map[string]bool
+	// shells is each background shell or monitor still running, by call id
+	// (task 175): its end names neither its task type nor its description,
+	// so the start is remembered until then, at the cost subagents states.
+	shells map[string]agent.Task
 	// armed is the skill each scope's last line launched, with its call's
 	// arguments, keyed by `parent_tool_use_id` ("" is the main loop).
 	armed map[string]agent.SkillInvocation
@@ -530,9 +542,10 @@ func (p *streamParser) remember(callID string) {
 
 // parseTask normalizes the task lines of a subagent (task 109), and the
 // kickoff of a forked skill, which is a subagent start no call spawned (task
-// 124.2). A background shell's (`local_bash`) and every subtype not named here
-// stay unknown, which is the phase 1 tolerant-parsing rule: nobody asked for
-// background shells, and `task_updated` carries a patch rather than a state.
+// 124.2). A shell's (`local_bash`, a monitor's included) become EventTask
+// (task 175, amending task 109's "background shells are out of scope"). Every
+// subtype not named here stays unknown, which is the phase 1 tolerant-parsing
+// rule; `task_updated` carries a patch rather than a state.
 func (p *streamParser) parseTask(line *streamLine, raw []byte) agent.Event {
 	unknown := agent.Event{Type: agent.EventUnknown, Raw: raw}
 	if line.ToolUseID == "" {
@@ -541,7 +554,7 @@ func (p *streamParser) parseTask(line *streamLine, raw []byte) agent.Event {
 		}
 		return unknown
 	}
-	sub := &agent.Subagent{CallID: line.ToolUseID}
+	sub := &agent.Subagent{CallID: line.ToolUseID, TaskID: line.TaskID}
 	if u := line.Usage; u != nil {
 		sub.ToolUses = u.ToolUses
 		sub.TotalTokens = u.TotalTokens
@@ -549,6 +562,17 @@ func (p *streamParser) parseTask(line *streamLine, raw []byte) agent.Event {
 	}
 	switch line.Subtype {
 	case "task_started":
+		if line.TaskType == "local_bash" {
+			task := agent.Task{
+				CallID: line.ToolUseID, TaskID: line.TaskID, Description: line.Description,
+				Background: line.Backgrounded, Nested: line.OwnedBySubagent,
+			}
+			if p.shells == nil {
+				p.shells = map[string]agent.Task{}
+			}
+			p.shells[line.ToolUseID] = task
+			return agent.Event{Type: agent.EventTask, Task: &task, Raw: raw}
+		}
 		if line.TaskType != "local_agent" {
 			return unknown
 		}
@@ -570,11 +594,19 @@ func (p *streamParser) parseTask(line *streamLine, raw []byte) agent.Event {
 		sub.LastTool = line.LastToolName
 		return agent.Event{Type: agent.EventSubagentProgress, Subagent: sub, Raw: raw}
 	case "task_notification":
+		if task, ok := p.shells[line.ToolUseID]; ok {
+			delete(p.shells, line.ToolUseID)
+			task.Status = line.Status
+			task.Summary = agent.OneLine(line.Summary, agent.ToolSummaryMax)
+			task.Duration = time.Duration(line.DurationMS) * time.Millisecond
+			return agent.Event{Type: agent.EventTask, Task: &task, Raw: raw}
+		}
 		if !p.subagents[line.ToolUseID] && line.Usage == nil {
 			return unknown
 		}
 		sub.Status = line.Status
 		sub.Summary = agent.OneLine(line.Summary, resultSummaryMax)
+		sub.Report = line.Summary
 		return agent.Event{Type: agent.EventSubagentFinished, Subagent: sub, Raw: raw}
 	}
 	return unknown
@@ -769,6 +801,8 @@ func parseAssistant(line *streamLine, raw []byte) agent.Event {
 				Name:    b.Name,
 				Summary: agent.ToolSummary(b.Input),
 				CallID:  b.ID,
+				Command: commandOf(b.Name, b.Input),
+				Prompt:  stringField(b.Input, "prompt"),
 			})
 		}
 	}
@@ -791,6 +825,31 @@ func parseAssistant(line *streamLine, raw []byte) agent.Event {
 	return ev
 }
 
+// commandTools are the tools whose `command` argument a shell runs: `Bash`,
+// its Windows counterpart, and `Monitor`, which watches one (task 175).
+var commandTools = map[string]bool{"Bash": true, "PowerShell": true, "Monitor": true}
+
+func commandOf(tool string, input json.RawMessage) string {
+	if !commandTools[tool] {
+		return ""
+	}
+	return stringField(input, "command")
+}
+
+// stringField reads one string argument of a tool call, "" when it is absent
+// or of another shape.
+func stringField(input json.RawMessage, key string) string {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(input, &fields); err != nil {
+		return ""
+	}
+	var s string
+	if err := json.Unmarshal(fields[key], &s); err != nil {
+		return ""
+	}
+	return s
+}
+
 // parseToolResults normalizes the tool_result blocks of a `user` line. A line
 // with none — claude also replays the original prompt this way, and writes a
 // loaded skill's body so — stays unknown rather than becoming an empty result
@@ -806,19 +865,22 @@ func parseToolResults(line *streamLine, raw []byte) agent.Event {
 		if b.Type != "tool_result" {
 			continue
 		}
+		body := resultText(b.Content, "\n")
 		summary := resultSummary(b.Content)
 		if launched {
 			// The text beside a background launch is claude's instruction
 			// to its own model — internal metadata it asks never be quoted
 			// — and the verb already says what happened (task 109).
-			summary = ""
+			summary, body = "", ""
 		}
 		ev.Results = append(ev.Results, agent.ToolResult{
-			CallID:  b.ToolUseID,
-			Summary: summary,
-			Verb:    verb,
-			Blocked: blockedByRule(line.ToolResultMeta, b.ToolUseID),
-			IsError: b.IsError,
+			CallID:     b.ToolUseID,
+			Summary:    summary,
+			Verb:       verb,
+			Blocked:    blockedByRule(line.ToolResultMeta, b.ToolUseID),
+			IsError:    b.IsError,
+			Body:       body,
+			Background: launched,
 		})
 	}
 	// An edit's patch replaces the prose outcome with its delta and rides
@@ -912,6 +974,9 @@ func resultVerb(res *streamToolUseResult) (verb string, launched bool) {
 	if v, ok := resultStatusVerbs[res.Status]; ok {
 		return v, true
 	}
+	if res.BackgroundTaskID != "" {
+		return resultStatusVerbs["async_launched"], true
+	}
 	return resultVerbs[res.Type], false
 }
 
@@ -937,12 +1002,17 @@ const resultSummaryMax = 120
 // either a bare string or an array of content blocks depending on the tool,
 // so both are decoded and anything else yields nothing rather than a guess.
 func resultSummary(content json.RawMessage) string {
+	return agent.OneLine(resultText(content, " "), resultSummaryMax)
+}
+
+// resultText is a tool_result's content whole, its text blocks joined by sep.
+func resultText(content json.RawMessage, sep string) string {
 	if len(content) == 0 {
 		return ""
 	}
 	var text string
 	if err := json.Unmarshal(content, &text); err == nil {
-		return agent.OneLine(text, resultSummaryMax)
+		return text
 	}
 	var blocks []streamBlock
 	if err := json.Unmarshal(content, &blocks); err != nil {
@@ -954,7 +1024,7 @@ func resultSummary(content json.RawMessage) string {
 			texts = append(texts, b.Text)
 		}
 	}
-	return agent.OneLine(strings.Join(texts, " "), resultSummaryMax)
+	return strings.Join(texts, sep)
 }
 
 // streamAPIErrorParams is the detail a `result` line attaches to an API
