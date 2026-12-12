@@ -434,3 +434,22 @@ func TestChatShellPasteIsSanitized(t *testing.T) {
 		t.Fatalf("buf %q", v.shell.buf.String())
 	}
 }
+
+// TestChatShellStopsWithNoTurn: nothing ends a chat's command by default
+// (task 176), so ctrl+x has to reach one in a chat with no turn to stop.
+func TestChatShellStopsWithNoTurn(t *testing.T) {
+	v := chatViewFixture()
+	v.client = offlineClient()
+	v.shell.runs = []apiclient.ChatShellRun{{ID: 3, ChatID: 1, State: apiclient.ChatShellRunning}}
+	_, cmd := v.updateKey(registryKey(t, "ctrl+x"))
+	if cmd == nil {
+		t.Fatal("ctrl+x did not stop the running command")
+	}
+	if msg, ok := cmd().(chatCanceledMsg); !ok || msg.what != "command canceled" {
+		t.Fatalf("ctrl+x produced %+v, want a cancel naming the command", msg)
+	}
+	v.shell.runs[0].State = apiclient.ChatShellExited
+	if _, cmd := v.updateKey(registryKey(t, "ctrl+x")); cmd != nil {
+		t.Error("ctrl+x acted with nothing running")
+	}
+}

@@ -9,7 +9,7 @@ import (
 
 // The report behind task 133: the agent starts the suite in the background,
 // says it will report, and the turn used to end there as `done` with the
-// suite killed — the human had to type "continue". With the default wait
+// suite killed — the human had to type "continue". With a chat's default, no limit,
 // the turn ends on what the agent said once the suite finished.
 func TestTurnWaitsForBackgroundWork(t *testing.T) {
 	h := newHarness(t)
@@ -31,7 +31,7 @@ func TestTurnWaitsForBackgroundWork(t *testing.T) {
 // Zero is the opt-out, and it is exactly the old behaviour.
 func TestZeroBackgroundWaitEndsTheTurnAtOnce(t *testing.T) {
 	h := newHarness(t)
-	h.cfg.Defaults.BackgroundWait = config.Duration(0)
+	h.cfg.Chat.BackgroundWait = config.Limit(0)
 	t.Setenv("FAKEAGENT_SCENARIO", "background")
 	c := h.chat(t)
 

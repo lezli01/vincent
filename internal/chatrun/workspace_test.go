@@ -344,7 +344,7 @@ func TestTurnEndingInvalidatesItsDirectory(t *testing.T) {
 	cases := []struct {
 		name     string
 		scenario string
-		timeout  time.Duration // agent_timeout; 0 keeps the default
+		timeout  time.Duration // chat.agent_timeout; 0 keeps the default
 		state    chatstate.TurnState
 		reason   string
 	}{
@@ -357,7 +357,7 @@ func TestTurnEndingInvalidatesItsDirectory(t *testing.T) {
 			t.Setenv("FAKEAGENT_SCENARIO", tc.scenario)
 			h := newHarness(t)
 			if tc.timeout > 0 {
-				h.cfg.Defaults.AgentTimeout = config.Duration(tc.timeout)
+				h.cfg.Chat.AgentTimeout = config.Limit(tc.timeout)
 			}
 			c := h.chat(t)
 			inv := h.recordInvalidations(c.ID)

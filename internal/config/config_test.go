@@ -87,6 +87,14 @@ agents:
 			// zero — which would quietly bring back the killed-work bug.
 			BackgroundWait: Duration(30 * time.Minute),
 		},
+		// The file bounds tasks and says nothing about chats, which stay
+		// unlimited: `defaults:` does not reach them (task 176).
+		Chat: Chat{
+			AgentTimeout:   Unlimited,
+			InputTimeout:   Unlimited,
+			BackgroundWait: Unlimited,
+			ShellTimeout:   Unlimited,
+		},
 		// Same property as `environment:` below: the file names neither branch
 		// key nor `fetch_base_branch`, so the §10 defaults survive an otherwise
 		// fully-overriding config — on locally, off for the forge (task 008),
@@ -666,12 +674,19 @@ func TestLoadRejectsInvalid(t *testing.T) {
 		"negative duration":     "defaults:\n  command_timeout: -5m\n",
 		// Zero is the documented opt-out (task 133); below it means nothing.
 		"negative background wait": "defaults:\n  background_wait: -1m\n",
-		"zero cap":                 "max_parallel_tasks: 0\n",
-		"bad log level":            "log_level: verbose\n",
-		"non-loopback listen":      "listen: 0.0.0.0:8080\n",
-		"listen without port":      "listen: 127.0.0.1\n",
-		"bad port":                 "listen: 127.0.0.1:notaport\n",
-		"negative retention":       "transcript_retention_days: -1\n",
+		// The word is the only spelling of no limit (task 176).
+		"zero chat turn":                "chat:\n  agent_timeout: 0s\n",
+		"zero chat input":               "chat:\n  input_timeout: 0s\n",
+		"zero chat shell":               "chat:\n  shell_timeout: 0s\n",
+		"negative chat background wait": "chat:\n  background_wait: -1m\n",
+		"unknown chat limit word":       "chat:\n  agent_timeout: forever\n",
+		"unlimited is a chat's alone":   "defaults:\n  agent_timeout: unlimited\n",
+		"zero cap":                      "max_parallel_tasks: 0\n",
+		"bad log level":                 "log_level: verbose\n",
+		"non-loopback listen":           "listen: 0.0.0.0:8080\n",
+		"listen without port":           "listen: 127.0.0.1\n",
+		"bad port":                      "listen: 127.0.0.1:notaport\n",
+		"negative retention":            "transcript_retention_days: -1\n",
 		// Non-negative, not positive: zero is the documented "no cap"
 		// (task 033), so only a budget no run could honour is refused.
 		"negative task cost cap":        "max_task_cost_usd: -1\n",

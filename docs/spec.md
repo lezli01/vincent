@@ -781,7 +781,7 @@ chats too — the same objection that kept a `kind` column off `tasks`.
 |---|---|
 | `idle` | no live turn; the state a chat is created in and the one every finished turn returns it to |
 | `running` | a live turn: an agent process is up, owned by the chat's runner goroutine |
-| `awaiting_input` | a turn holding its process while the agent waits on a §7.4 request. It **holds** its cap slot, for §6's reason: the process is alive on its stdin. *Amended 2026-08-31 (task 067, issue #269): that hold is now **bounded** by `defaults.input_timeout` — the wait expires, the turn fails `input_timeout`, the process tree is killed and the chat returns to `idle`, releasing the slot* *Amended 2026-11-19 (task 156, issue #1010): a message sent here is **queued** and waits behind the request; it never answers it — `answer` stays the deliberate action* |
+| `awaiting_input` | a turn holding its process while the agent waits on a §7.4 request. It **holds** its cap slot, for §6's reason: the process is alive on its stdin. *Amended 2026-08-31 (task 067, issue #269): that hold is now **bounded** by `defaults.input_timeout` — the wait expires, the turn fails `input_timeout`, the process tree is killed and the chat returns to `idle`, releasing the slot* *Amended 2026-12-12 (task 176): the bound is `chat.input_timeout`, unlimited by default, so the hold lasts until a human answers or cancels unless one is set* *Amended 2026-11-19 (task 156, issue #1010): a message sent here is **queued** and waits behind the request; it never answers it — `answer` stays the deliberate action* |
 | `archived` | terminal. The worktree is gone; nothing further can run in it. *Amended 2026-09-01 (task 074, issue #288): this was "the only terminal state"; there are now two.* *Amended 2026-09-17 (task 119, issue #472): there are now **three** — `closed` below, deliberately* |
 | `handed_off` | *Added 2026-09-01 (task 074, issue #288):* terminal. The worktree and branch belong to the task named by `handoff_task_id`, which is the **sole owner** of their cleanup and lifecycle from then on (§10). `worktree_path` is cleared in the handoff transaction — that is what transferring the §10 claim means concretely — while `branch`, `base_branch` and `base_sha` stay on the row as history. Reusing `archived` was rejected on mechanism, not taste: archiving *removes* the worktree and may delete the branch, which is exactly the state a handoff transfers, so "archiving a handed-off chat must never remove task-owned workspace state" is true by construction — `archive` is simply not legal from here. *Amended 2026-09-01 (issue #298): that refusal now **says so**. `POST /v1/chats/{id}/archive` on a `handed_off` chat answers `409` naming the handoff — the task owns the worktree now — and on an `archived` one that it is already archived, rather than the single sentence "a chat with a live turn cannot be archived" that both terminal states used to get and neither could be true of (§11, §13.2)* |
 | `closed` | *Added 2026-09-17 (task 119, issue #472):* terminal, and the only terminal state a **linked** chat can reach. The conversation is over; the worktree and branch it worked in were never its own, and closing touches neither. Not `archived`, because `archived` means "the worktree is gone", which closing must never make true; not `handed_off`, because nothing was transferred |
@@ -1024,8 +1024,8 @@ builds that table already names:
 - **A skill that asks the human** is an ordinary §7.4 request on claude: its
   `AskUserQuestion` becomes an `input` request and the chat goes to
   `awaiting_input`, where the human answers it: `on_input` is a step's setting
-  and a chat turn always waits, bounded by `input_timeout` as any other wait
-  is. codex and cursor have no mid-run input (§9.3, §9.7), so a skill cannot
+  and a chat turn always waits, bounded by `chat.input_timeout` when one is
+  set (*amended 2026-12-12, task 176*). codex and cursor have no mid-run input (§9.3, §9.7), so a skill cannot
   ask there at all. *Amended 2026-10-30 (task 138.15, review F1):* nor has copilot (§9.9).
 - **Built-in commands pass through too**, `/clear` among them. claude resets
   its own conversation and stamps a new session id, which vincent stores
@@ -1695,8 +1695,10 @@ A run is **not a turn**. It holds no `max_parallel_chats` slot and changes no
 `handed_off`. A chat runs at most one command at a time, and a second is also
 `409 invalid_state`. The human owns the risk of racing a live turn.
 
-The bounds are fixed, not configured. After **2 minutes** the process tree is
-killed through `procx` and the run ends `timed_out`. Combined stdout and
+*Amended 2026-12-12 (task 176).* A command runs until it ends or a human cancels it.
+Past `chat.shell_timeout` (§12.3, unlimited by default; a fixed 2 minutes until
+this amendment) the process tree is killed through `procx` and the run ends
+`timed_out`. The output cap is fixed. Combined stdout and
 stderr are capped at **256 KiB**; past that, output is dropped, `truncated` is
 set and a marker line ends the stored file. Chat stop and daemon shutdown
 kill a running command too, and so do a chat's archive, handoff and delete
@@ -4519,8 +4521,8 @@ Constraints (validated on load and via `POST /v1/workflows/validate`):
 *Amended 2026-11-21 (task 170):* a chat's shell run (§5.5, "Shell runs and
 images") uses this same shell: `/bin/sh -c` on POSIX, `pwsh` on Windows, and
 the container's `/bin/sh` for a linked chat on a containerized task. It has a
-fixed 2-minute timeout and a 256 KiB output cap rather than a step's
-`timeout`.
+256 KiB output cap, and `chat.shell_timeout` (§12.3, task 176) rather than a
+step's `timeout`.
 
 
 `run` and `check` strings are template-rendered, then executed via a platform shell:
@@ -5779,6 +5781,9 @@ resumed run as on a fresh one.
   rather than the whole window: the CLI wakes the model for a task that
   finished and not for one that was stopped. A wake for another task that
   finished at the same moment starts within that time and restores the window.
+  *Amended 2026-12-12 (task 176).* A chat turn's window is
+  `chat.background_wait`, unlimited by default, and it counts against
+  `chat.agent_timeout`. `defaults.background_wait` is a task step's.
 - **No non-interactive quota surface** (*added 2026-08-24, task 026*). Against
   claude 2.1.241 the subcommands are `agents auth auto-mode doctor gateway
   import install mcp plugin project setup-token ultrareview update` — there is
@@ -8936,6 +8941,14 @@ succeed. The two clocks are §7.2's and §7.4's numbers verbatim — no
 `defaults.chat_*` key, and no per-turn override, because §8.2's `timeout` and
 `input_timeout` are workflow step fields and a chat has no workflow.
 
+*Amended 2026-12-12 (task 176), superseding the 2026-08-31 amendment above.* A
+chat's clocks are its own — `chat.agent_timeout` and `chat.input_timeout`
+(§12.3) — and both are **unlimited by default**. `defaults:` no longer reaches a
+chat. The hole that amendment closed is reopened on purpose: a turn or a
+question holds its slot until it ends or a human cancels it, because a person is
+at the other end of a chat and a clock that killed a long turn cost them more
+than a held slot does. A key that is set behaves as that amendment describes.
+
 *Amended 2026-09-17 (task 119, issue #472).* A chat **linked to a task** (§5.5)
 is counted here exactly as a free one is, and its task consumes no slot while
 the chat talks in its worktree: the task is stopped, and the lock (§6) moves
@@ -9524,6 +9537,11 @@ defaults:
   command_timeout: 15m
   input_timeout: 24h           # max wait in awaiting_input (§7.4)
   background_wait: 30m         # keep a run open for background work the agent left running (§9.2); 0 = end at the first result
+chat:                          # a chat's own limits (§11, task 176); defaults: bounds tasks only
+  agent_timeout: unlimited     # one turn; "unlimited" or a duration, here and below
+  input_timeout: unlimited     # max wait in awaiting_input
+  background_wait: unlimited   # defaults.background_wait for a chat turn; 0 = end at the first result
+  shell_timeout: unlimited     # one shell run (§5.5)
 delete_empty_branch_on_archive: true   # archive deletes a branch with no commits past its base (§10)
 delete_remote_branch_on_archive: false # …and its upstream counterpart; attended archive only
 archive_tasks_on_issue_close: true     # archive a closed issue's settled tasks, unattended (§5.6)
@@ -9615,6 +9633,12 @@ face are pinned by SHA-256 in `internal/nerdfont`; those hashes also decide what
 uninstall may remove, so no manifest is kept. A terminal's font cannot be read, so
 the TUI shows real icons and sets `tui.icons` only once someone confirms them. An SSH
 session is not offered the install.
+
+*Amended 2026-12-12 (task 176).* The `chat:` block is new and hot-reloads. A
+value is the word `unlimited`, the default of all four, or a duration.
+`background_wait` may be zero; the others must be positive, so no limit has one
+spelling. Two of the four shared keys named in the next paragraph,
+`defaults.agent_timeout` and `defaults.input_timeout`, no longer reach chats.
 
 *Amended 2026-08-31 (task 067, issue #269).* Four of these keys reach **chats**
 (§5.5) as well as tasks, and none of them gains a chat-specific twin:
@@ -12351,7 +12375,11 @@ POST   /v1/chats/{id}/answer            the §7.4 answer flow verbatim: same nor
                                         its `max_parallel_chats` slot. `transcript_max_bytes`
                                         applies to a turn's transcript the same way, failing it
                                         `transcript_limit`*
-POST   /v1/chats/{id}/cancel            stops the live turn and kills its process tree
+                                        *Amended 2026-12-12 (task 176): the two clocks are
+                                        `chat.agent_timeout` and `chat.input_timeout`,
+                                        unlimited by default*
+POST   /v1/chats/{id}/cancel            stops the live turn and kills its process tree, and a
+                                        running shell command with it or on its own (task 170)
 POST   /v1/chats/{id}/archive           removes the worktree and deletes the branch when it
                                         received nothing (§10, task 008 semantics), `?force=`
                                         for the dirty-worktree refusal. Terminal.
@@ -17792,7 +17820,8 @@ stream for the live tail.
    so the root footer is the one key line, and `chatView.liveBindings` drops
    every row a press would do nothing for — send while the chat is not idle
    or a prompt or the answer form owns the keyboard, `ctrl+x` with no running
-   turn, `tab`/`f2` on an ended chat. *Amended 2026-11-19 (task 156 decision
+   turn, `tab`/`f2` on an ended chat. *Amended 2026-12-12 (task 176):* `ctrl+x`
+   is also live while a shell command runs, and stops it with no turn running. *Amended 2026-11-19 (task 156 decision
    5, review F2):* send is dropped only on an ended or unloaded chat; while a
    turn runs or waits on a question the row reads **`enter queue`**, ranked
    after `ctrl+x stop` and `pgup/pgdown scroll` so those still fit at 80

@@ -142,7 +142,7 @@ func TestCancelPausesTheQueueAndResumeDrains(t *testing.T) {
 // rest of the queue waits rather than running into the same wall.
 func TestFailedTurnPausesTheQueue(t *testing.T) {
 	h := newHarness(t)
-	h.cfg.Defaults.AgentTimeout = config.Duration(400 * time.Millisecond)
+	h.cfg.Chat.AgentTimeout = config.Limit(400 * time.Millisecond)
 	t.Setenv("FAKEAGENT_SCENARIO", "hang")
 	c := h.chat(t)
 	first, err := h.runner.Send(t.Context(), c.ID, "run forever")
@@ -165,14 +165,14 @@ func TestFailedTurnPausesTheQueue(t *testing.T) {
 // TestSendWhileAwaitingInputQueuesAndNeverAnswers is task 156 decision 2.
 func TestSendWhileAwaitingInputQueuesAndNeverAnswers(t *testing.T) {
 	h := newHarness(t)
-	h.cfg.Defaults.AgentTimeout = config.Duration(30 * time.Second)
-	h.cfg.Defaults.InputTimeout = config.Duration(30 * time.Second)
+	h.cfg.Chat.AgentTimeout = config.Limit(30 * time.Second)
+	h.cfg.Chat.InputTimeout = config.Limit(30 * time.Second)
 	t.Setenv("FAKEAGENT_SCENARIO", "ask-question")
 	c := h.chat(t)
 	if _, err := h.runner.Send(t.Context(), c.ID, "ask me something"); err != nil {
 		t.Fatalf("Send: %v", err)
 	}
-	h.waitState(t, c.ID, chatstate.AwaitingInput)
+	h.waitAwaiting(t, c.ID)
 	h.submitQueued(t, c.ID, "blue")
 	got, err := h.store.GetChat(t.Context(), c.ID)
 	if err != nil {

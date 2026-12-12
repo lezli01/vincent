@@ -72,7 +72,9 @@ Settled with the author on 2026-11-21, in the brief for #1024. Those marked
    run on the client's machine rather than in the chat's workspace, and
    allowing it only while the chat is idle, which would take it away exactly
    when the human wants to look at the workspace during a long turn.
-3. **Fixed bounds:** a 2-minute timeout and 256 KiB of combined output, with
+3. *(The timeout is superseded 2026-12-12 by
+   [task 176](176-unlimited-chat-timeouts.md): `chat.shell_timeout`, unlimited
+   by default.)* **Fixed bounds:** a 2-minute timeout and 256 KiB of combined output, with
    truncation marked. *(brief)* It beat configurable bounds (a new
    `config.yaml` key for a quick look at the workspace, when anything longer
    belongs in the human's own terminal) and unbounded output, which a

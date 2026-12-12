@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/lezli01/vincent/internal/chatstate"
+	"github.com/lezli01/vincent/internal/config"
 	"github.com/lezli01/vincent/internal/store"
 	"github.com/lezli01/vincent/internal/taskrun"
 )
@@ -147,7 +148,7 @@ func TestShellRefusals(t *testing.T) {
 func TestShellTimeoutKillsTheCommand(t *testing.T) {
 	h := newHarness(t)
 	h.withShell(t)
-	h.runner.shellTimeout = 300 * time.Millisecond
+	h.cfg.Chat.ShellTimeout = config.Limit(300 * time.Millisecond)
 	c := h.chat(t)
 	began := time.Now()
 	run := h.shellDone(t, c.ID, "sleep 60")

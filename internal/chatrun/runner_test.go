@@ -457,18 +457,42 @@ func waitFor(t *testing.T, cond func() bool) {
 	wait.Until(t, "the condition to become true", cond)
 }
 
-// The two clocks (task 067 decision 1). A chat turn gets §7.2's and §7.4's
-// numbers verbatim: `agent_timeout` bounds a running turn, `input_timeout`
+// The two clocks (task 067 decision 1), off by default and set by `chat:`
+// (task 176): `chat.agent_timeout` bounds a running turn, `chat.input_timeout`
 // bounds `awaiting_input`. Both expiries kill the process, fail the turn with
 // the shared snake_case reason and return the chat to idle — which is what
 // releases the `max_parallel_chats` slot §11 previously let a walked-away
 // human hold forever.
 
+// TestDefaultsDoNotBoundAChat: the task clocks run out long before this turn
+// is answered, and neither ends it (task 176).
+func TestDefaultsDoNotBoundAChat(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.Defaults.AgentTimeout = config.Duration(time.Millisecond)
+	h.cfg.Defaults.InputTimeout = config.Duration(time.Millisecond)
+	t.Setenv("FAKEAGENT_SCENARIO", "ask-question")
+	c := h.chat(t)
+
+	turn, err := h.runner.Send(t.Context(), c.ID, "ask me something")
+	if err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	h.waitAwaiting(t, c.ID)
+	if err := h.runner.Answer(t.Context(), c.ID, agent.InputResponse{
+		Answers: map[string][]string{"Which colour?": {"blue"}},
+	}); err != nil {
+		t.Fatalf("Answer: %v", err)
+	}
+	if got := h.waitTurn(t, turn.ID); got.State != chatstate.TurnDone {
+		t.Fatalf("turn = %s/%s, want done", got.State, got.FailReason)
+	}
+}
+
 // TestTurnPastAgentTimeoutFails covers §7.2's clock on a turn that will not
 // stop on its own.
 func TestTurnPastAgentTimeoutFails(t *testing.T) {
 	h := newHarness(t)
-	h.cfg.Defaults.AgentTimeout = config.Duration(150 * time.Millisecond)
+	h.cfg.Chat.AgentTimeout = config.Limit(150 * time.Millisecond)
 	t.Setenv("FAKEAGENT_SCENARIO", "hang")
 	c := h.chat(t)
 
@@ -488,8 +512,8 @@ func TestChatPastInputTimeoutFails(t *testing.T) {
 	h := newHarness(t)
 	// The work clock stays generous: what this test bounds is the *wait*,
 	// and a short agent_timeout would decide the outcome first.
-	h.cfg.Defaults.AgentTimeout = config.Duration(30 * time.Second)
-	h.cfg.Defaults.InputTimeout = config.Duration(150 * time.Millisecond)
+	h.cfg.Chat.AgentTimeout = config.Limit(30 * time.Second)
+	h.cfg.Chat.InputTimeout = config.Limit(150 * time.Millisecond)
 	t.Setenv("FAKEAGENT_SCENARIO", "ask-question")
 	c := h.chat(t)
 
@@ -508,8 +532,8 @@ func TestChatPastInputTimeoutFails(t *testing.T) {
 // carrying the input clock's remainder into the rest of the turn.
 func TestAnsweringStopsTheInputClock(t *testing.T) {
 	h := newHarness(t)
-	h.cfg.Defaults.AgentTimeout = config.Duration(30 * time.Second)
-	h.cfg.Defaults.InputTimeout = config.Duration(5 * time.Second)
+	h.cfg.Chat.AgentTimeout = config.Limit(30 * time.Second)
+	h.cfg.Chat.InputTimeout = config.Limit(5 * time.Second)
 	t.Setenv("FAKEAGENT_SCENARIO", "ask-question")
 	c := h.chat(t)
 
@@ -517,7 +541,7 @@ func TestAnsweringStopsTheInputClock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Send: %v", err)
 	}
-	h.waitState(t, c.ID, chatstate.AwaitingInput)
+	h.waitAwaiting(t, c.ID)
 	if err := h.runner.Answer(t.Context(), c.ID, agent.InputResponse{
 		Answers: map[string][]string{"Which colour?": {"blue"}},
 	}); err != nil {
@@ -554,16 +578,16 @@ func TestTurnTranscriptStopsAtTheCap(t *testing.T) {
 	}
 }
 
-// waitState waits for the chat to reach one state, for the tests that act
+// waitAwaiting waits for the chat to park on a question, for the tests that act
 // while a turn is live.
-func (h *harness) waitState(t *testing.T, chatID int64, want chatstate.State) {
+func (h *harness) waitAwaiting(t *testing.T, chatID int64) {
 	t.Helper()
-	wait.UntilWithin(t, 30*time.Second, fmt.Sprintf("chat %d to reach %s", chatID, want), func() bool {
+	wait.UntilWithin(t, 30*time.Second, fmt.Sprintf("chat %d to reach awaiting_input", chatID), func() bool {
 		got, err := h.store.GetChat(t.Context(), chatID)
 		if err != nil {
 			t.Fatalf("GetChat: %v", err)
 		}
-		return got.State == want
+		return got.State == chatstate.AwaitingInput
 	})
 }
 

@@ -51,16 +51,12 @@ const (
 	// written. As on the task path, a run that cannot record what happened
 	// does not get to claim success.
 	ReasonTranscriptIOError = "transcript_io_error"
-	// ReasonTimeout is a turn that ran past `defaults.agent_timeout`
-	// (§7.2, task 067 decision 1). It is the engine's constant spelled the
-	// same, not a chat-shaped variant: a chat turn is bounded by the same
-	// number a step is, and a second vocabulary for one clock would make
-	// §12.3 carry two names for it.
+	// ReasonTimeout is a turn that ran past `chat.agent_timeout` (task 176).
+	// It is the engine's constant spelled the same, not a chat-shaped
+	// variant: the two limits are separate, what expiry means is not.
 	ReasonTimeout = "timeout"
 	// ReasonInputTimeout is a chat that sat in `awaiting_input` past
-	// `defaults.input_timeout` (§7.4, task 067 decision 1). This is the hole
-	// §11 named in its own words — a live agent CLI holding a
-	// `max_parallel_chats` slot for a human who walked away.
+	// `chat.input_timeout` (§7.4, task 176), when the human set one.
 	ReasonInputTimeout = "input_timeout"
 	// ReasonTranscriptLimit is a turn that hit `transcript_max_bytes`
 	// (§12.3). It is a failure and not a truncation for the reason the task
@@ -224,9 +220,6 @@ type Runner struct {
 	// release: an archive, handoff or delete about to end the chat. RunShell
 	// refuses while one is held.
 	shellHolds map[int64]int
-	// shellTimeout is a test seam, zero in production: it replaces
-	// ShellTimeout so a test of the kill does not wait two minutes.
-	shellTimeout time.Duration
 
 	// starts serializes, per chat, the two places a turn is accepted
 	// (SubmitWith and a queue resume) with WhileNoTurn (task 169 decision 7).
@@ -780,7 +773,7 @@ func (r *Runner) runTurn(
 		ReportInvocations: true,
 		// Read per turn, like the transcript cap above: a hot-reloaded value
 		// reaches the next send (task 133).
-		BackgroundWait: r.cfg().Defaults.BackgroundWait.Std(),
+		BackgroundWait: r.cfg().Chat.BackgroundWait.Std(),
 	}
 	handle, err := adapter.Start(ctx, spec)
 	if errors.Is(err, agent.ErrResumeAtUnsupported) {
@@ -844,13 +837,13 @@ func (r *Runner) runTurn(
 		next = r.finish(turn, chatstate.TurnInterruptedState, "", "", chat)
 	case errors.Is(cause, errTurnTimeout):
 		next = r.finish(turn, chatstate.TurnFailed, ReasonTimeout,
-			fmt.Sprintf("turn ran past agent_timeout (%s)", r.agentTimeout()), chat)
+			fmt.Sprintf("turn ran past chat.agent_timeout (%s)", r.agentTimeout()), chat)
 	case errors.Is(cause, errTranscriptLimit):
 		next = r.finish(turn, chatstate.TurnFailed, ReasonTranscriptLimit,
 			"the turn's transcript reached transcript_max_bytes", chat)
 	case errors.Is(cause, errInputTimeout):
 		next = r.finish(turn, chatstate.TurnFailed, ReasonInputTimeout,
-			fmt.Sprintf("no answer within input_timeout (%s)", r.inputTimeout()), chat)
+			fmt.Sprintf("no answer within chat.input_timeout (%s)", r.inputTimeout()), chat)
 	case ctx.Err() != nil:
 		next = r.finish(turn, chatstate.TurnFailed, ReasonCanceled, "canceled", chat)
 	case waitErr != nil:
@@ -977,13 +970,14 @@ func turnPreamble(chat *store.Chat, turn *store.ChatTurn) string {
 
 // consume drains the run's normalized events into the transcript and the live
 // output stream, applies the §7.4 states as they arrive, and runs the turn's
-// two clocks (task 067 decision 1).
+// two clocks (task 067 decision 1), which are `chat.agent_timeout` and
+// `chat.input_timeout`, unlimited unless the human sets one (task 176).
 //
 // The clocks are a pair, not a sum. `agent_timeout` bounds *work*: it runs
 // while the agent is running and stops while the chat sits in
 // `awaiting_input`, because a human thinking is not the agent burning time.
-// `input_timeout` bounds *that wait*, and is the clock §11 was missing — an
-// unanswered request used to hold a `max_parallel_chats` slot forever. Either
+// `input_timeout` bounds *that wait*, and once set, frees the
+// `max_parallel_chats` slot an unanswered request holds (§11). Either
 // expiry cancels the run context with its own cause, which kills the process
 // tree; runTurn maps the cause onto the failure reason and returns the chat
 // to idle, releasing the slot.
@@ -1231,22 +1225,24 @@ func (r *Runner) cfg() config.Config {
 	return r.deps.Config()
 }
 
-// agentTimeout is §7.2's clock, applied verbatim to a chat turn. There is no
-// per-turn override: §8.2's `timeout` is a workflow step field, and a chat has
-// no workflow (task 067 decision 1).
+// agentTimeout bounds one turn's work: `chat.agent_timeout` (task 176), never
+// the `defaults:` a workflow step falls back to. There is no per-turn override.
 func (r *Runner) agentTimeout() time.Duration {
-	if d := r.cfg().Defaults.AgentTimeout.Std(); d > 0 {
-		return d
-	}
-	return config.Default().Defaults.AgentTimeout.Std()
+	return limit(r.cfg().Chat.AgentTimeout)
 }
 
-// inputTimeout is §7.4's clock, likewise verbatim and likewise unoverridable.
+// inputTimeout bounds each wait in awaiting_input: `chat.input_timeout`.
 func (r *Runner) inputTimeout() time.Duration {
-	if d := r.cfg().Defaults.InputTimeout.Std(); d > 0 {
-		return d
+	return limit(r.cfg().Chat.InputTimeout)
+}
+
+// limit is l, or no bound when a Config built without the block (a test's)
+// left it zero, which validation refuses in a real one.
+func limit(l config.Limit) time.Duration {
+	if l <= 0 {
+		return config.Unlimited.Std()
 	}
-	return config.Default().Defaults.InputTimeout.Std()
+	return l.Std()
 }
 
 // journal records the process identity beside the pid, so §12.4 recovery can

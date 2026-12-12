@@ -644,8 +644,12 @@ func nextValue(item settingsItem, k configKey, current string, delta int) (strin
 	return "", false
 }
 
-// sameDuration compares two spellings of a duration: 1h and 1h0m0s are one value.
+// sameDuration compares two spellings of a duration: 1h and 1h0m0s are one
+// value. `unlimited` is not a duration and matches only itself.
 func sameDuration(a, b string) bool {
+	if a == b {
+		return true
+	}
 	x, errA := time.ParseDuration(a)
 	y, errB := time.ParseDuration(b)
 	return errA == nil && errB == nil && x == y

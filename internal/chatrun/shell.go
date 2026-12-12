@@ -28,18 +28,11 @@ import (
 // permission mode restricts the agent, not this: the command runs as the
 // daemon's user, exactly as one typed in the human's own terminal would.
 
-// The two bounds of a shell run. They are fixed rather than configured: this
-// is a quick look at the workspace, and anything longer or louder belongs in
-// the human's own terminal.
-const (
-	// ShellTimeout is how long a command may run before its tree is killed
-	// and the run ends `timed_out`.
-	ShellTimeout = 2 * time.Minute
-	// ShellOutputCap is how much combined stdout and stderr is stored. Past
-	// it the output is dropped, the run is marked truncated and
-	// ShellTruncationMarker ends the stored file.
-	ShellOutputCap = 256 << 10
-)
+// ShellOutputCap is how much combined stdout and stderr of a shell run is
+// stored. Past it the output is dropped, the run is marked truncated and
+// ShellTruncationMarker ends the stored file. It is fixed; how long a command
+// may run is `chat.shell_timeout`, unlimited by default (task 176).
+const ShellOutputCap = 256 << 10
 
 // ShellTruncationMarker is the last line of a stored output that hit
 // ShellOutputCap, so the file says so wherever it is read — the output
@@ -50,7 +43,7 @@ const ShellTruncationMarker = "\n[output truncated at 256 KiB]\n"
 // block on an output pipe a stray descendant still holds open.
 const shellWaitDelay = 5 * time.Second
 
-// errShellTimeout is the cancel cause of a run that hit ShellTimeout.
+// errShellTimeout is the cancel cause of a run that hit chat.shell_timeout.
 var errShellTimeout = errors.New("shell timeout")
 
 // ErrNoShell is a shell command on a runner the daemon wired no shell into.
@@ -251,10 +244,7 @@ func (r *Runner) runShell(ctx context.Context, chat *store.Chat, run *store.Chat
 		fail(out, err)
 		return
 	}
-	timeout := ShellTimeout
-	if r.shellTimeout > 0 {
-		timeout = r.shellTimeout
-	}
+	timeout := limit(r.cfg().Chat.ShellTimeout)
 	runCtx, cancel := context.WithTimeoutCause(ctx, timeout, errShellTimeout)
 	defer cancel()
 
@@ -341,7 +331,7 @@ func (r *Runner) finishShell(run *store.ChatShellRun, out *cappedFile, state str
 
 // cappedFile stores at most limit bytes of what is written to it and drops
 // the rest, reporting every write as complete so the command never sees a
-// short write or a closed pipe — a flood is bounded by ShellTimeout, not by
+// short write or a closed pipe — a flood is dropped past the cap rather than
 // breaking the command's stdout.
 type cappedFile struct {
 	mu        sync.Mutex

@@ -880,7 +880,7 @@ var bindings = []binding{
 	// enter, which sends. All three are the textarea's own newline binding,
 	// set in newChatView; keymap.fixed records the other two as aliases.
 	{key: "ctrl+j", label: "insert a newline in the message (shift+enter and alt+enter too, where the terminal sends them)", scope: scopePanel, context: ctxChat, hint: "ctrl+j newline", priority: 11},
-	{key: "ctrl+x", label: "stop the running turn (its process tree is killed)", scope: scopePanel, context: ctxChat, hint: "ctrl+x stop", priority: 2},
+	{key: "ctrl+x", label: "stop the running turn or shell command (its process tree is killed)", scope: scopePanel, context: ctxChat, hint: "ctrl+x stop", priority: 2},
 	// #1070: a failed turn's prompt, sent again — offered only after one.
 	{key: chatRetryKey, label: "retry the failed turn: send its prompt again", scope: scopePanel, context: ctxChat, hint: "alt+l retry", priority: 2},
 	// ctrl+r rather than `v` (task 071 decision 4): the composer owns every

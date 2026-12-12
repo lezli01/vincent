@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -73,6 +74,8 @@ type (
 	}
 	// chatCanceledMsg reports POST /v1/chats/{id}/cancel.
 	chatCanceledMsg struct {
+		// what is the status line once the daemon has stopped it.
+		what   string
 		chatID int64
 		err    error
 	}
@@ -1012,6 +1015,15 @@ func (v *chatView) runningTurn() *apiclient.ChatTurn {
 	return nil
 }
 
+// stoppable is whether ctrl+x has something to stop: a live turn, or a shell
+// command, which no clock ends by default and which outlives the turn it
+// started beside (task 176). The daemon's one cancel reaches both.
+func (v *chatView) stoppable() bool {
+	return v.runningTurn() != nil || slices.ContainsFunc(v.shell.runs, func(r apiclient.ChatShellRun) bool {
+		return r.State == apiclient.ChatShellRunning
+	})
+}
+
 // eagerTurns is how many of the newest finished turns are fetched when a chat
 // opens (task 071 decision 6). It is the part of a conversation a reader is
 // almost certainly about to look at; everything older waits to be scrolled to,
@@ -1372,7 +1384,7 @@ func (v *chatView) applyCanceled(msg chatCanceledMsg) tea.Cmd {
 		v.status().result(errString(msg.err), true)
 		return nil
 	}
-	v.status().result("turn canceled", false)
+	v.status().result(msg.what, false)
 	return v.loadCmd()
 }
 
@@ -1631,9 +1643,9 @@ func (v *chatView) updateKey(msg tea.KeyPressMsg) (panel, tea.Cmd) {
 	case "enter":
 		return v, v.sendCmd()
 	case "ctrl+x":
-		if v.runningTurn() == nil {
+		if !v.stoppable() {
 			// Said, not silent (#1070).
-			v.status().note("no turn is running — nothing to stop", false)
+			v.status().note("nothing is running here — nothing to stop", false)
 			return v, nil
 		}
 		return v, v.cancelCmd()
@@ -2523,7 +2535,7 @@ func (v *chatView) liveBindings(rows []binding) []binding {
 		switch {
 		case b.key == chatCloseKey && !closable,
 			b.key == chatHandoffKey && !free,
-			b.key == "ctrl+x" && v.runningTurn() == nil,
+			b.key == "ctrl+x" && !v.stoppable(),
 			b.key == chatRetryKey && (ended || owned || v.failedTurn() == nil),
 			b.key == "tab" && ended,
 			b.key == "alt+a" && v.formAway == nil,
@@ -2645,13 +2657,17 @@ func (v *chatView) answerCmd(resp apiclient.InputResponse) tea.Cmd {
 
 func (v *chatView) cancelCmd() tea.Cmd {
 	client, id := v.client, v.chatID
-	if client == nil || v.runningTurn() == nil {
+	if client == nil || !v.stoppable() {
 		return nil
+	}
+	what := "turn canceled"
+	if v.runningTurn() == nil {
+		what = "command canceled"
 	}
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), actionTimeout)
 		defer cancel()
-		return chatCanceledMsg{chatID: id, err: client.CancelChat(ctx, id)}
+		return chatCanceledMsg{chatID: id, what: what, err: client.CancelChat(ctx, id)}
 	}
 }
 

@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/lezli01/vincent/internal/agent"
-	"github.com/lezli01/vincent/internal/chatstate"
 	"github.com/lezli01/vincent/internal/config"
 	"github.com/lezli01/vincent/internal/events"
 )
@@ -123,8 +122,8 @@ func TestPlainMessageEchoIsNotRaw(t *testing.T) {
 // answer back on stdout. It is not an unrecognized line either.
 func TestAnsweredQuestionEchoIsNotRaw(t *testing.T) {
 	h := newHarness(t)
-	h.cfg.Defaults.AgentTimeout = config.Duration(30 * time.Second)
-	h.cfg.Defaults.InputTimeout = config.Duration(30 * time.Second)
+	h.cfg.Chat.AgentTimeout = config.Limit(30 * time.Second)
+	h.cfg.Chat.InputTimeout = config.Limit(30 * time.Second)
 	t.Setenv("FAKEAGENT_SCENARIO", "ask-question")
 	c := h.chat(t)
 
@@ -133,7 +132,7 @@ func TestAnsweredQuestionEchoIsNotRaw(t *testing.T) {
 			t.Errorf("Send: %v", err)
 			return
 		}
-		h.waitState(t, c.ID, chatstate.AwaitingInput)
+		h.waitAwaiting(t, c.ID)
 		if err := h.runner.Answer(t.Context(), c.ID, agent.InputResponse{
 			Answers: map[string][]string{"Which color do you prefer?": {"Blue"}},
 		}); err != nil {

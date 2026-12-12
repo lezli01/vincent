@@ -3180,7 +3180,7 @@ periodic repaint.
 | `ctrl+s` | Steer the running turn. No agent can yet, so the composer says why, the footer marks it `(unavailable)` beside a running turn, and the message can only be queued (rebindable as `steer`) |
 | `ctrl+j` | Insert a newline in the draft. `shift+enter` and `alt+enter` do too where the terminal sends them; `ctrl+j` works in every terminal, and `alt+enter` on macOS needs the terminal's "Option as Meta" setting, as every `alt+` key here does |
 | `tab` | The skills this chat's agent can run — type to filter, `enter` or `tab` inserts one. `f2` does the same, where the terminal swallows `tab`. The same list opens by itself when you type the agent's invocation sigil |
-| `ctrl+x` | Stop the running turn — its process tree is killed. With nothing running it says so |
+| `ctrl+x` | Stop the running turn, and a running [shell command](#shell-commands-images-and-vim-in-a-chat) with it or on its own — the process tree is killed. With nothing running it says so |
 | `alt+l` | Retry the failed turn: send its prompt again. Offered only after a turn failed, whose red line says what the reason means and what to do first — wait out a usage limit, log the agent in. A second press before the new turn shows is ignored, and says so |
 | `ctrl+r` | How much of the conversation to show: quiet → compact → normal → verbose |
 | `ctrl+t` | Hand the worktree and branch to a new task — the chat ends; not on a chat opened on a task. A chat opened on an issue hands off into the issue's next main task |
@@ -3243,7 +3243,9 @@ conversation jump.
 When the agent has given its answer and the turn is only held open for
 background work, the spinner says `waiting on 2 background tasks` instead of
 `working`, and the chat's card on the chats board says `waiting · 2
-background`. The turn goes on by itself when they finish.
+background`. The turn goes on by itself when they finish. It waits as long as they
+run — stop one that never ends, such as a server, with `x`, or set
+[`chat.background_wait`](../reference/configuration.md#chat).
 
 `alt+j` — the line above the list names it — moves the keyboard into the list:
 
@@ -3411,8 +3413,9 @@ between them.
 
 The daemon runs the command, never the TUI, under the daemon's shell
 (`/bin/sh`, or `pwsh` on Windows). For a chat on a containerized task it runs
-inside the task's container. The command is stopped after two minutes, its
-output is capped at 256 KiB, and only one command runs per chat at a time.
+inside the task's container. The command runs until it ends or you press `ctrl+x`, which
+stops a running turn as well; [`chat.shell_timeout`](../reference/configuration.md#chat)
+sets a limit. Its output is capped at 256 KiB, and only one command runs per chat at a time.
 Each run is a card in the conversation, after the turn that was newest when
 it started. The card shows the command, the exit code and the first few lines
 of output, and `enter` on it unfolds the rest, as it does for a tool call. The
@@ -3692,9 +3695,10 @@ until the daemon takes it, so a refused or failed send loses nothing you typed.
 A live chat queues the message instead (see **Queued messages** above); only
 `enter` on a finished chat sends nothing and says why.
 
-A turn that runs past `agent_timeout`, or sits unanswered past `input_timeout`,
-fails and returns the chat to `idle` — the slot comes back rather than being
-held by a conversation nobody came back to.
+A turn and a question have no time limit by default, so a chat you walk away from
+keeps its slot until you come back to it or stop it. Set
+[`chat.agent_timeout` or `chat.input_timeout`](../reference/configuration.md#chat)
+and a turn past either fails and returns the chat to `idle`.
 
 #### Exporting a chat
 
