@@ -271,7 +271,7 @@ func TestHyperlinksRefusedDestinationsRenderAsToday(t *testing.T) {
 		"https://gіthub.com/x", "https://example.com/café",
 	} {
 		for _, src := range []string{"[click](" + dest + ")", "![alt](" + dest + ")"} {
-			on := strings.Join(linkedLines(src, 60), "\n")
+			on := strings.Join(unmarkLines(linkedLines(src, 60)), "\n")
 			off := strings.Join(markdownLines(src, 60), "\n")
 			if on != off {
 				t.Errorf("%q renders differently with hyperlinks on", src)

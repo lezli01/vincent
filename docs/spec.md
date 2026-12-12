@@ -10549,7 +10549,9 @@ board, and `export_chat`, `alt+e` by default (*`alt+w` since 2026-11-25,
 issue #1157*) on the chat workspace and both
 chats boards, are two more terms; *and 2026-11-20 (task 169 decision 3):*
 `chat_diff`, `alt+d` by default on the chat surface and `Typing` like the
-others pressed from the composer, is one more; and `pause_all`, `Z` by default (*added
+others pressed from the composer, is one more; *and 2026-12-12 (task 173):*
+`quick_copy`, `alt+y` by default on the chat and the Output pane, is one more;
+and `pause_all`, `Z` by default (*added
 2026-11-17, task 149*), is one more global. Every other key
 the TUI answers is fixed (§15). An override **replaces** the operation's
 default on every surface that carries it; it is not an alias, so the vacated
@@ -15675,7 +15677,9 @@ review F8).
 
 *Amended 2026-11-21 (task 170):* in the chat workspace, `shell_command`
 (`alt+x`, a rebindable keymap operation, never a composer prefix) opens a
-one-line shell prompt. Runs are drawn as cards after the turn they followed,
+one-line shell prompt (*amended 2026-12-12, task 173:* it takes several lines —
+`ctrl+j` adds one, a paste keeps its own — and draws each, or counts those it
+has no room for; `enter` runs them all). Runs are drawn as cards after the turn they followed,
 fold and unfold with `enter`, and `a` marks the card under the conversation
 cursor for the next prompt. `ctrl+v` reads a clipboard image client-side
 (osascript, `wl-paste`/`xclip`, PowerShell, in `internal/clipimage`) and
@@ -19594,6 +19598,22 @@ persisted, sent to the daemon or written to a transcript.
   requests board copies its selected row's URL, reference, head branch and
   title. Every surface with `ctrl+y` hints `ctrl+y copy` in its footer, after
   the surface's own actions, so a narrow footer drops it first.
+  *Amended 2026-12-12 (task 173).* Within a message the **code leads**: its
+  fenced blocks, then its **inline code** spans, each said once, then the whole
+  message as Markdown and as plain text. In a chat that takes commands,
+  `shell_command`'s key on a code row puts it in the shell prompt instead of on
+  the clipboard.
+- **Code is copied without the picker too** *(added 2026-12-12, task 173)*, in
+  the chat and the Output pane. A fenced block's header carries `[copy]`, and
+  in a chat that takes commands a block in a shell's language `[run…]`; a block
+  with no language gets a header for it, and one whose closing fence has not
+  arrived gets neither label. `quick_copy` (`alt+y`) copies the newest finished
+  block, and pressed again the one before it, naming what it took on the status
+  line; where no message has a block it walks the inline code. Any other key
+  starts the walk over. Copying is exact. **Running never is direct**: `[run…]`
+  and the picker open the shell prompt with the code in it, and the human
+  presses `enter`. Where lines of it start with `$ `, only those go in, without
+  the prompt, the rest being the output the agent was showing.
 - **A paused pane keeps its place across a rebuild** *(added 2026-09-01, issue
   #291)*. Records carry no id on the wire and none is added; identity is
   client-assigned on ingest and is not an index, so it survives the record cap.
@@ -20897,6 +20917,19 @@ and nothing else there is bound to `T`.
 On by default, `M` toggles it, and the toggle is in the palette. Click to focus a
 panel, click a row to select it, wheel to scroll the focused panel, click a footer
 hint to fire it, click a tab to switch it. No drag, no right-click.
+*Amended 2026-12-12 (task 173):* a left-button **drag selects text** in the
+chat's conversation and in the task workspace's Output pane, and nowhere else;
+there is still no right-click. The selection is the pane's: it is clamped to
+it, so no neighbouring pane, border or composer is ever in it. Releasing the
+button copies it through the clipboard transports below, and the highlight
+stays until the next key or press. What is copied is the source's text — the
+pane's gutters, a card's border and a code block's header are left out, a line
+the pane wrapped is one line again, a list item keeps its marker. While the
+button is down the pane is not rebuilt, so what an agent writes meanwhile
+moves nothing; a drag held past the top or bottom edge scrolls. A double click
+selects and copies a word, path or URL, a triple click its line. A click on a
+tool call's line or a shell card acts on the button's release, since until
+then it may be a drag's start.
 *Amended 2026-10-05 (task 132.4, decision 23):* a left click on the app
 header's `◆` project segment opens the project picker. The header is otherwise
 not a click target, and the popups themselves stay keyboard-only.
@@ -20924,7 +20957,9 @@ takes a click at every width and while a row or list is open, committing it
 first as `ctrl+s` does, and a click on a Settings setting selects it in the
 narrow layout as in the wide one. The other popups stay keyboard-only.
 
-Capturing the mouse costs native click-drag text selection. Every terminal has a
+Capturing the mouse costs native click-drag text selection — which takes whole
+rows of the screen, every pane on them included, where the panes above now
+select their own. Every terminal has a
 modifier override for it (shift-drag; option-drag on Terminal.app and iTerm) and
 the toggle covers what is left — whereas shipping it off by default would make the
 feature that exists for discoverability itself undiscoverable.

@@ -309,6 +309,7 @@ func TestCopyPickerCapturesAtPickTime(t *testing.T) {
 	d.width = 40
 	d.outputLines()
 
+	p.input.SetValue(copyLabelMarkdown)
 	run, done, _ := p.update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if !done || run == nil {
 		t.Fatal("enter did not pick a row")
@@ -536,6 +537,7 @@ func TestCopyPickerThroughTheRoot(t *testing.T) {
 
 	_, cmd = m.Update(tea.KeyPressMsg{Code: 'y', Mod: tea.ModCtrl})
 	m.Update(drain(cmd))
+	m.reader.input.SetValue(copyLabelMarkdown) // the code rows lead (task 173)
 	_, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if m.reader != nil {
 		t.Fatal("enter left the picker open")

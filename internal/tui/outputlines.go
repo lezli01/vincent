@@ -277,6 +277,10 @@ type paneLine struct {
 	// isOutput marks assistant prose, which drives the blank line that
 	// separates one turn from the next.
 	isOutput bool
+	// keep is how many of the gutter's last cells are the source's own rather
+	// than the pane's — a list item's marker and its nesting — which a
+	// selection copies (task 173).
+	keep int
 }
 
 var (
@@ -348,6 +352,12 @@ const recConversationReset = "agent.conversation_reset"
 // allowed to overflow — a base64 blob or a path with no spaces would
 // otherwise reintroduce the clipping this replaces.
 func wrapLine(pl paneLine, width int) []string {
+	return unmarkLines(wrapMarked(pl, width))
+}
+
+// wrapMarked is wrapLine with each line marked with how it was broken
+// (linesel.go), for the panes whose text can be selected.
+func wrapMarked(pl paneLine, width int) []string {
 	if pl.pre {
 		return wrapPre(pl, width)
 	}
@@ -382,9 +392,15 @@ func wrapLine(pl paneLine, width int) []string {
 	// pendingGutter joins the marker to the first run when they share a
 	// style, so "▸ Edit" is one phrase rather than two.
 	pendingGutter := pl.gutter
+	// kind is how the line being built follows the one before it.
+	kind := lineNew
 	flushLine := func() {
 		flushRun()
-		out = append(out, cur.String())
+		skip := gutterWidth
+		if len(out) == 0 {
+			skip = max(gutterWidth-pl.keep, 0)
+		}
+		out = append(out, markLine(kind, skip, -1, cur.String()))
 		cur.Reset()
 		col = 0
 		pendingSpace = false
@@ -413,8 +429,12 @@ func wrapLine(pl paneLine, width int) []string {
 		for i, para := range strings.Split(sanitizeText(seg.text), "\n") {
 			if i > 0 {
 				flushLine()
+				kind = lineNew
 			}
 			for _, tok := range splitWords(para, avail) {
+				if tok == "" {
+					continue // a word cut here, which is not a space
+				}
 				if tok == " " {
 					// Held, not emitted: a separator written eagerly before
 					// a word that turns out not to fit leaves the line
@@ -428,8 +448,12 @@ func wrapLine(pl paneLine, width int) []string {
 					need++
 				}
 				if col+need > avail && col > 0 {
+					next := lineTight
+					if pendingSpace {
+						next = lineSpaced
+					}
 					flushLine()
-					pendingSpace = false
+					kind = next
 					need = cols(tok)
 				}
 				if pendingSpace {
@@ -511,12 +535,14 @@ func wrapPre(pl paneLine, width int) []string {
 		cur strings.Builder
 	)
 	col := 0
-	flush := func() {
+	kind := lineNew
+	flush := func(next lineKind) {
 		prefix := cont
 		if len(out) == 0 {
 			prefix = head
 		}
-		out = append(out, prefix+cur.String())
+		out = append(out, markLine(kind, gutterWidth, -1, prefix+cur.String()))
+		kind = next
 		cur.Reset()
 		col = 0
 	}
@@ -529,12 +555,12 @@ func wrapPre(pl paneLine, width int) []string {
 		text := strings.ReplaceAll(sanitizeText(seg.text), "\t", "    ")
 		for i, src := range strings.Split(text, "\n") {
 			if i > 0 {
-				flush()
+				flush(lineNew)
 			}
 			for src != "" {
 				room := avail - col
 				if room <= 0 {
-					flush()
+					flush(lineTight)
 					room = avail
 				}
 				chunk := src
@@ -547,7 +573,7 @@ func wrapPre(pl paneLine, width int) []string {
 					// it whole rather than spin, since cutting it produces
 					// nothing.
 					if col > 0 {
-						flush()
+						flush(lineTight)
 						continue
 					}
 					chunk = src
@@ -562,7 +588,7 @@ func wrapPre(pl paneLine, width int) []string {
 			}
 		}
 	}
-	flush()
+	flush(lineNew)
 	return out
 }
 
@@ -578,7 +604,8 @@ func wrapPre(pl paneLine, width int) []string {
 // base64 blob with no spaces would otherwise reintroduce the clipping this
 // wrapping replaces. The split is by cell, not by rune (task 073 decision 2):
 // slicing a rune index cuts a ZWJ emoji into its parts and mis-measures every
-// wide glyph, for the same reason a rune count did.
+// wide glyph, for the same reason a rune count did. An empty token marks where
+// a word was cut, which is a line break but never a space.
 func splitWords(para string, avail int) []string {
 	fields := strings.Fields(para)
 	out := make([]string, 0, len(fields)*2)
@@ -595,7 +622,7 @@ func splitWords(para string, avail int) []string {
 			if head == "" || rest == "" || rest == field {
 				break
 			}
-			out = append(out, head, " ")
+			out = append(out, head, "")
 			field = rest
 		}
 		out = append(out, field)
@@ -945,7 +972,7 @@ func thinkingBlock(text string, level outputLevel, width int, expandKey string) 
 	if level <= levelCompact || text == "" {
 		return nil
 	}
-	lines := wrapLine(paneLine{
+	lines := wrapMarked(paneLine{
 		gutter:      gutterThinking,
 		gutterStyle: styleThinking,
 		segs:        []segment{{text: text, style: styleThinking}},
@@ -1019,6 +1046,9 @@ type lineOpts struct {
 	// task's feed shows it as one row that changes in place rather than a
 	// history of the plan.
 	latestPlan bool
+	// labels draws the copy and run labels on a finished code block's
+	// header (task 173).
+	labels codeLabels
 }
 
 // recordCall is the tool call a record belongs to: a tool_use's or a
@@ -1142,7 +1172,7 @@ func outputLinesAt(records []apiclient.TranscriptRecord, seqs []int64, level out
 			return false
 		}
 		if rail != parent {
-			note(railed(true, wrapLine(paneLine{
+			note(railed(true, wrapMarked(paneLine{
 				gutter:      gutterLabel,
 				gutterStyle: styleDim,
 				segs:        []segment{{text: subagentLabel(labels, parent), style: styleDim}},
@@ -1225,7 +1255,7 @@ func outputLinesAt(records []apiclient.TranscriptRecord, seqs []int64, level out
 					if opts.expanded != nil {
 						pl.segs = append(pl.segs, opts.expandAffordance(open))
 					}
-					fromCall(seqAt(seqs, i), t.CallID, wrapLine(pl, width))
+					fromCall(seqAt(seqs, i), t.CallID, wrapMarked(pl, width))
 				}
 				lastWasOutput = false
 				if !open {
@@ -1234,7 +1264,7 @@ func outputLinesAt(records []apiclient.TranscriptRecord, seqs []int64, level out
 				// Expanded: the call's own lines follow its ▾ line, at
 				// verbose (task 160 decision 4).
 				if pl, ok := renderRecord(rec, sawOutput, levelVerbose, skills, opts.expandKey); ok {
-					fromCall(seqAt(seqs, i), recordCall(rec), wrapLine(pl, width))
+					fromCall(seqAt(seqs, i), recordCall(rec), wrapMarked(pl, width))
 				}
 				continue
 			}
@@ -1252,13 +1282,13 @@ func outputLinesAt(records []apiclient.TranscriptRecord, seqs []int64, level out
 			case "agent.thinking":
 				block = thinkingBlock(rec.Text, recLevel, recWidth, opts.expandKey)
 			case "agent.raw":
-				block = wrapLine(paneLine{
+				block = wrapMarked(paneLine{
 					gutter: gutterNone, gutterStyle: styleDim,
 					segs: []segment{{text: rec.Line, style: styleDim}},
 				}, recWidth)
 			default:
 				if pl, ok := renderRecord(rec, sawOutput, recLevel, skills, opts.expandKey); ok {
-					block = wrapLine(pl, recWidth)
+					block = wrapMarked(pl, recWidth)
 				}
 			}
 			if len(block) > 0 {
@@ -1298,7 +1328,7 @@ func outputLinesAt(records []apiclient.TranscriptRecord, seqs []int64, level out
 			if level == levelVerbose {
 				flushRaw()
 				enter("")
-				fromRecord(seqAt(seqs, i), wrapLine(paneLine{
+				fromRecord(seqAt(seqs, i), wrapMarked(paneLine{
 					gutter:      gutterNone,
 					gutterStyle: styleDim,
 					segs:        []segment{{text: rec.Line, style: styleDim}},
@@ -1334,7 +1364,7 @@ func outputLinesAt(records []apiclient.TranscriptRecord, seqs []int64, level out
 				continue
 			}
 			rail = ""
-			fromRecord(seqAt(seqs, i), railed(true, wrapLine(
+			fromRecord(seqAt(seqs, i), railed(true, wrapMarked(
 				subagentFinishedLine(rec, subagentLabel(labels, rec.CallID)),
 				max(width-cols(gutterRail), 1))))
 			lastWasOutput = false
@@ -1390,11 +1420,11 @@ func outputLinesAt(records []apiclient.TranscriptRecord, seqs []int64, level out
 				sawOutput = true
 			}
 		}
-		fromRecord(seqAt(seqs, i), railed(enter(parent), wrapLine(pl, recWidth)))
+		fromRecord(seqAt(seqs, i), railed(enter(parent), wrapMarked(pl, recWidth)))
 		lastWasOutput = pl.isOutput
 	}
 	flushRaw()
-	return lines, anchors
+	return finishLines(lines, anchors, width, opts.labels)
 }
 
 // commandTails bounds each command run's output at quiet and compact to its

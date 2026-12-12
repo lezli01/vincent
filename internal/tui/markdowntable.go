@@ -418,6 +418,9 @@ func wrapSegments(segs []segment, width int) [][]segment {
 	}
 	for _, seg := range segs {
 		for _, tok := range splitWords(sanitizeText(seg.text), width) {
+			if tok == "" {
+				continue // a word cut here, which is not a space
+			}
 			if tok == " " {
 				pendingSpace = col > 0
 				continue
@@ -477,7 +480,7 @@ func renderMDTableStacked(t *mdTableBlock, width int) []string {
 			}
 			segs := []segment{{text: key + ": ", style: styleMDRef}}
 			segs = append(segs, cell.segs...)
-			out = append(out, wrapLine(paneLine{
+			out = append(out, wrapMarked(paneLine{
 				gutter:      gutterNone + marker,
 				gutterStyle: styleMDMarker,
 				segs:        segs,

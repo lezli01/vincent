@@ -92,6 +92,15 @@ func init() {
 		}
 	}
 	panelKeyProbes[ctxChatShell] = map[string]func(*testing.T){
+		"ctrl+j": func(t *testing.T) {
+			v := chatViewFixture()
+			v.openShellPrompt()
+			v.shell.buf.Set("ls")
+			_, cmd := v.updateKey(registryKey(t, "ctrl+j"))
+			if cmd != nil || !v.shell.prompt || v.shell.buf.String() != "ls\n" {
+				t.Fatalf("ctrl+j: cmd %v, prompt %v, buf %q", cmd != nil, v.shell.prompt, v.shell.buf.String())
+			}
+		},
 		"enter": func(t *testing.T) {
 			v := chatViewFixture()
 			v.client = offlineClient()
@@ -115,16 +124,17 @@ func init() {
 }
 
 // TestChatShellPromptTypes: the prompt owns the keyboard — a letter goes to
-// the command, not the draft — and a paste lands in it as one line.
+// the command, not the draft — and a paste keeps its lines, each one drawn.
 func TestChatShellPromptTypes(t *testing.T) {
 	v := chatViewFixture()
 	v.openShellPrompt()
 	pressAll(t, v, "l", "s")
 	v.paste(" -la\nrm -rf /")
-	if v.shell.buf.String() != "ls -la rm -rf /" || v.composer.Value() != "" {
+	if v.shell.buf.String() != "ls -la\nrm -rf /" || v.composer.Value() != "" {
 		t.Fatalf("buf %q, draft %q", v.shell.buf.String(), v.composer.Value())
 	}
-	if !strings.Contains(ansi.Strip(v.render(100, 30)), "$ ls -la rm -rf /") {
+	screen := ansi.Strip(v.render(100, 30))
+	if !strings.Contains(screen, "$ ls -la") || !strings.Contains(screen, "> rm -rf /") || !strings.Contains(screen, "run all 2 lines") {
 		t.Fatalf("the prompt is not drawn:\n%s", ansi.Strip(v.render(100, 30)))
 	}
 }
@@ -139,7 +149,7 @@ func TestChatShellRefusedOnAnEndedChat(t *testing.T) {
 		t.Fatalf("an ended chat opened the prompt (note %q)", v.status().text)
 	}
 	for _, b := range v.liveBindings(bindings) {
-		if b.op == "shell_command" {
+		if b.op == "shell_command" && b.context == ctxChat {
 			t.Fatal("the footer offers the shell on an ended chat")
 		}
 	}
@@ -419,8 +429,8 @@ func TestChatImagePasteSkipsTheHelperWhenRefused(t *testing.T) {
 func TestChatShellPasteIsSanitized(t *testing.T) {
 	v := chatViewFixture()
 	v.openShellPrompt()
-	v.paste("git\tlog\x1b[2J --one\x07line\r\n\x0e-n 3")
-	if v.shell.buf.String() != "git log --oneline -n 3" {
+	v.paste("git\tlog\x1b[2J --one\x07line\r\n\x0e-n 3\r\n")
+	if v.shell.buf.String() != "git    log --oneline\n-n 3" {
 		t.Fatalf("buf %q", v.shell.buf.String())
 	}
 }

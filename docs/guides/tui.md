@@ -968,6 +968,7 @@ output. It is the sentence that decides whether to open the transcript.
 | `v` | More or less detail: quiet → compact → normal → verbose (tool lines, then reasoning, the run's own metadata, then unrecognized lines) |
 | `ctrl+o` | Show the assistant's original Markdown instead of the rendered view |
 | `ctrl+y` | Copy the task's id, branch, worktree path, pull request (`owner/repo#N`) or its URL — the one the daemon's record of it carries, so a GitHub Enterprise pull request copies its own host's address; a pull request you unlinked offers neither — from any tab — and, on Output, the attempt's whole output as plain text, an assistant message, its plain text, or one of its code blocks; on Diff, the selected hunk (the one `]`/`[` stand on) or the file's whole diff |
+| `alt+y` | On Output: copy the newest code block; again, the one before it (rebindable as `quick_copy`) |
 | `ctrl+l` | List the links in the assistant's messages — open one in a browser or copy it |
 | `e` | Open this attempt's **whole** transcript in `$EDITOR` |
 | `↑`/`↓` | Select an attempt or Task Details section, scroll Output, or move between diff files — according to the active tab |
@@ -1062,14 +1063,21 @@ shared with the chat workspace — set it in either place and both follow. Unlik
 the level, it has no config key: it is gone when you quit. The pane's title — in a task's workspace, the line
 under the pane — says `raw` while it is on.
 
+**Code is one step away.** Every finished code block has a `[copy]` label on
+its first line: click it. `alt+y` copies the newest block without the mouse, and
+pressed again the one before it; the status line says which one you have. Where
+no message has a block, `alt+y` goes over the inline code instead.
+
 `ctrl+y` opens a **copy picker**: a searchable list of what can be taken out of
-the assistant prose on screen, newest message first.
+the assistant prose on screen, newest message first, each message's code ahead
+of the message itself.
 
 | Row | Puts on the clipboard |
 |---|---|
+| `code block` | One fenced block's contents, with no fence and no language label, whitespace and tabs kept |
+| `inline code` | One `` `span` `` of the message, without its backticks; a repeated one is listed once |
 | `markdown` | The message as the agent wrote it |
 | `plain text` | The same structure with the punctuation gone — headings as their own line, `•` list markers, quotes prefixed, fences dropped |
-| `code block` | One fenced block's contents, with no fence and no language label, whitespace and tabs kept |
 
 Payloads come from the source, not from what is drawn, so the pane's width never
 ends up baked into what you paste, and nothing that arrives after you open the
@@ -3149,7 +3157,8 @@ periodic repaint.
 | `ctrl+t` | Hand the worktree and branch to a new task — the chat ends; not on a chat opened on a task. A chat opened on an issue hands off into the issue's next main task |
 | `ctrl+q` | Close a chat opened on a task — asks first; the task unlocks, its worktree and branch stay — or on an issue, whose main worktree is freed for its next main task |
 | `ctrl+o` | Show the assistant's original Markdown instead of the rendered view |
-| `ctrl+y` | Copy an assistant message, its plain text, or one of its code blocks |
+| `ctrl+y` | Copy a code block, inline code, or an assistant message as Markdown or plain text. On a code row `alt+x` puts it in the shell prompt instead |
+| `alt+y` | Copy the newest code block; again, the one before it (rebindable as `quick_copy`) |
 | `ctrl+l` | List the links in the assistant's messages — open one in a browser or copy it |
 | `pgup` / `pgdown` | Scroll the conversation (the mouse wheel scrolls it a line at a time) |
 | `alt+↑` / `alt+↓` | Scroll the conversation one line |
@@ -3160,7 +3169,7 @@ periodic repaint.
 | `ctrl+g` | Write the message in `$EDITOR`. What you save comes back into the composer, unsent; an emptied or untouched file leaves the draft as it was. While `↑` has a queued message in the composer, this edits that message (rebindable as `compose_editor`) |
 | `alt+v` | Open the whole conversation as Markdown in `$EDITOR`, read-only — the file is deleted when the editor exits (rebindable as `chat_markdown`; also in the palette) |
 | `alt+d` | Show the chat's diff where the conversation is, to [review it hunk by hunk](#reviewing-a-chats-diff); `esc` comes back with the draft untouched (rebindable as `chat_diff`; also in the palette) |
-| `alt+x` | Open a one-line shell prompt: `enter` runs the command in the chat's directory through the daemon, and the run is drawn as a card in the conversation — see [Shell commands, images and vim in a chat](#shell-commands-images-and-vim-in-a-chat) (rebindable as `shell_command`) |
+| `alt+x` | Open a shell prompt: `enter` runs the command in the chat's directory through the daemon, and the run is drawn as a card in the conversation — see [Shell commands, images and vim in a chat](#shell-commands-images-and-vim-in-a-chat) (rebindable as `shell_command`) |
 | `alt+z` | Rewind: pick a turn to put the chat's code, conversation or both back to the state before it ran — `tab` picks which, a greyed-out turn says why it cannot be chosen — or a state an earlier code rewind saved, to go forward to it again. Inside the list, `f` switches it to forking a new chat from a turn — `tab` then picks the agent the fork runs on — and `c` to comparing two agents from a turn; each key again comes back to rewind, with the cursor kept on its turn. The palette's "fork from turn…" and "compare two agents from turn…" open the same list in those modes; "edit turn 0…" edits a seeded chat's context before its next turn, and "show rewound turns" draws the turns a rewind left behind, dimmed (rebindable as `rewind`) |
 | `ctrl+v` | Paste: an image on the clipboard is uploaded to the chat and an `[image N]` chip goes into the draft; otherwise the clipboard's text is pasted as before |
 | `alt+a` | Reopen the agent's question after `esc` put it away — what you picked is kept |
@@ -3297,9 +3306,18 @@ is re-read when a turn ends and after a reject.
 
 ### Shell commands, images and vim in a chat
 
-**Shell commands.** `alt+x` (`shell_command`) opens a one-line prompt over the
+**Shell commands.** `alt+x` (`shell_command`) opens a prompt over the
 composer. `enter` runs the command in the chat's directory and `esc` closes the
-prompt. The daemon runs the command, never the TUI, under the daemon's shell
+prompt. `ctrl+j` adds a line, and a pasted script keeps its lines: the prompt
+shows them all, or says how many it has no room for.
+
+**Running what the agent proposed.** Click `[run…]` on a shell block, or press
+`alt+x` on a code row of the copy picker. Either fills the prompt in and stops
+there — read it, change it, and press `enter` to run it. When the block shows
+`$ ` prompts, only those lines go in, without the `$ ` and without the output
+between them.
+
+The daemon runs the command, never the TUI, under the daemon's shell
 (`/bin/sh`, or `pwsh` on Windows). For a chat on a containerized task it runs
 inside the task's container. The command is stopped after two minutes, its
 output is capped at 256 KiB, and only one command runs per chat at a time.
@@ -4323,7 +4341,7 @@ Setting an operation to its own default changes nothing.
 
 ### The operations
 
-The first forty-seven are the operations screens share, the next twelve are the
+The first forty-eight are the operations screens share, the next twelve are the
 [task actions](#the-action-bar), and the last eleven are the global keys.
 
 | Operation | Default | Does |
@@ -4361,6 +4379,7 @@ The first forty-seven are the operations screens share, the next twelve are the
 | `chat_diff` | `alt+d` | Show the chat's diff in place of the conversation, to review it hunk by hunk. See [Reviewing a chat's diff](#reviewing-a-chats-diff) |
 | `conversation` | `alt+o` | Move the keyboard from a chat's composer into its conversation, and back. See [Searching a chat](#searching-a-chat) |
 | `shell_command` | `alt+x` | Run a shell command in the chat's directory, drawn as a card in the conversation. See [Shell commands, images and vim in a chat](#shell-commands-images-and-vim-in-a-chat) |
+| `quick_copy` | `alt+y` | Copy the newest code block in a chat or a task's output; again, the one before it |
 | `rewind` | `alt+z` | Open the chat's turn picker, to rewind its code, its conversation or both to before a turn, or to fork a new chat from one |
 | `next_chat` | `alt+.` | Open the project's next chat, in the chats board's order, wrapping — from the chats board or from a chat's composer |
 | `prev_chat` | `alt+,` | Open the project's previous chat, wrapping |
@@ -4489,9 +4508,17 @@ footer and the palette show the keys in force.
 ## Mouse, selection and paste
 
 The mouse is on by default: click to select, scroll to scroll, and click the
-header's `◆` segment to [switch project](#switching-project). That takes mouse
-events away from your terminal, so **native text selection needs the mouse
-off** — press `M`, or hold shift while dragging, which most terminals treat as
+header's `◆` segment to [switch project](#switching-project).
+
+**Drag to copy.** In a chat's conversation and on a task's Output tab, drag over
+text and let go: it is on your clipboard. The selection stays inside that pane,
+so the list and the details beside it are never part of it. Lines the pane
+wrapped come back as one, and the margin marks are left out. Drag past the top or
+bottom to scroll, double-click for a word, a path or a URL, triple-click for the
+whole line. The highlight goes with your next key.
+
+Everywhere else the mouse is taken from your terminal, so **native text selection
+needs the mouse off** — press `M`, or hold shift while dragging, which most terminals treat as
 "bypass the application". `M` says which way it went under the header —
 `mouse off — native selection works; M turns it back on` — until your next
 key.

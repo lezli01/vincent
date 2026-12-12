@@ -1400,7 +1400,12 @@ func (d *detail) renderOutputPane(height int) string {
 		height--
 	}
 	d.vp.SetHeight(height)
-	if d.outputDirty || d.builtWidth != d.width || d.builtLinks != d.links.get() || d.builtLevel != d.level.get() {
+	if d.sel.dragging && d.builtWidth != d.width {
+		d.sel.clear()
+	}
+	stale := d.outputDirty || d.builtWidth != d.width || d.builtLinks != d.links.get() || d.builtLevel != d.level.get()
+	// A drag holds the lines its ends name (task 173).
+	if stale && !d.sel.dragging {
 		// A paused reader keeps their place across the rebuild (#291): the
 		// topmost visible block is captured before the rebuild and restored
 		// after it, which is what a resize, a maxRecords prune and the level
@@ -1409,7 +1414,8 @@ func (d *detail) renderOutputPane(height int) string {
 		keep := anchorAt(d.anchors, d.vp.YOffset())
 		lines, anchors := d.feedLinesAt()
 		d.feedLines, d.findShown = lines, ""
-		d.find.scan(lines)
+		d.find.scan(searchableLines(lines, anchors))
+		d.sel.rebuilt(lines)
 		d.vp.SetContent(strings.Join(lines, "\n"))
 		d.anchors = anchors
 		d.outputDirty = false
@@ -1431,7 +1437,7 @@ func (d *detail) renderOutputPane(height int) string {
 			d.findShown = ""
 			d.vp.SetContent(strings.Join(d.feedLines, "\n"))
 		}
-		return d.vp.View()
+		return d.sel.render(d.selPane(), d.vp.View())
 	}
 	if at, ok := d.find.line(); ok {
 		if key := fmt.Sprintf("%s\x00%d\x00%d", d.find.query, at, len(d.feedLines)); key != d.findShown {
@@ -1445,7 +1451,12 @@ func (d *detail) renderOutputPane(height int) string {
 			d.vp.SetYOffset(max(at-d.vp.Height()/3, 0))
 		}
 	}
-	return d.vp.View() + "\n" + d.find.bar(d.width, "")
+	return d.sel.render(d.selPane(), d.vp.View()) + "\n" + d.find.bar(d.width, "")
+}
+
+// selPane is the output pane as a selection reads it.
+func (d *detail) selPane() selPane {
+	return selPane{lines: d.feedLines, anchors: d.anchors, vp: &d.vp}
 }
 
 // landAtFailure opens a finished, failed attempt where it failed (#597)
@@ -1501,7 +1512,7 @@ func (d *detail) outputEmptyState() (string, bool) {
 // outputLines renders the pane's records at the pane's level. The rendering
 // itself is outputlines.go's, shared with the chat workspace (task 071).
 func (d *detail) outputLines() []string {
-	lines, _ := d.outputLinesAt()
+	lines, _ := d.outputLinesAt(codeLabels{})
 	return lines
 }
 
@@ -1515,11 +1526,11 @@ func (d *detail) feedLinesAt() ([]string, []lineAnchor) {
 	if body, ok := d.outputEmptyState(); ok {
 		return d.feedWrap([]string{styleDim.Render("  " + body)}, []lineAnchor{{}}, width)
 	}
-	lines, anchors := d.outputLinesAt()
+	lines, anchors := d.outputLinesAt(codeLabels{copy: true})
 	return d.feedWrap(lines, anchors, width)
 }
 
-func (d *detail) outputLinesAt() ([]string, []lineAnchor) {
+func (d *detail) outputLinesAt(labels codeLabels) ([]string, []lineAnchor) {
 	note := ""
 	if d.truncated {
 		// Naming the key here is the whole point of T4.11: this line is the
@@ -1536,7 +1547,7 @@ func (d *detail) outputLinesAt() ([]string, []lineAnchor) {
 			// One line per tool call, its outcome on the same line, folded
 			// until enter opens it (task 168.4) — the chat's form of a call.
 			toolChecks: true, expanded: d.callExpanded, expandHint: "enter",
-			latestPlan: true,
+			latestPlan: true, labels: labels,
 		})
 }
 
@@ -1572,11 +1583,6 @@ func (d *detail) newestCallInView() string {
 		}
 	}
 	return ""
-}
-
-// callAt is the tool call drawn on the pane's row y, or "".
-func (d *detail) callAt(y int) string {
-	return anchorAt(d.anchors, d.vp.YOffset()+y).call
 }
 
 // plain is a record with the blank gutter: assistant prose and command

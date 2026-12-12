@@ -1065,9 +1065,19 @@ form) to move it up the queue.
 
 ### I cannot select text with the mouse
 
-The TUI owns mouse events while the mouse is on. Press `M` to toggle it off, or
-hold shift while dragging — most terminals treat that as "bypass the
-application".
+In a chat's conversation and a task's Output tab, drag: the text is copied when
+you let go. See [Mouse, selection and paste](tui.md#mouse-selection-and-paste).
+
+On the other screens the TUI owns mouse events while the mouse is on. Press `M`
+to toggle it off, or hold shift while dragging — most terminals treat that as
+"bypass the application".
+
+### Selecting text also takes the panes beside it
+
+That is your terminal's own selection, which takes whole rows of the screen. You
+get it while the mouse is off (`M`) or while holding shift or option. Turn the
+mouse on and drag without a modifier, and vincent keeps the selection inside the
+conversation.
 
 ### `esc` does not quit
 

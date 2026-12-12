@@ -325,6 +325,7 @@ func TestChatClickTogglesTheCallUnderThePointer(t *testing.T) {
 			}
 			x, y := cellOf(t, screen, "main.go")
 			v.update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+			v.update(tea.MouseReleaseMsg{X: x, Y: y, Button: tea.MouseLeft})
 			b2, b3 := v.expandedFor(2)("call-b2", 0), v.expandedFor(3)("call-b3", 0)
 			a2, a3 := v.expandedFor(2)("call-a2", 0), v.expandedFor(3)("call-a3", 0)
 			if (!b2 && !b3) || a2 || a3 {

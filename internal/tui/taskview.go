@@ -488,17 +488,37 @@ func (t *taskView) route(msg tea.Msg) (panel, tea.Cmd) {
 		}
 		t.detail.active = false
 		t.popup = false
+		t.clearSelection()
 		// The outcome card's fetches are per open; leaving the workspace
 		// ends the open.
 		t.outcome = outcomeFetch{}
 		// The lane subscription belongs to a screen nobody is looking at.
 		return t, tea.Batch(t.detail.syncStream(), t.syncLaneDetail())
 	case tea.KeyPressMsg:
+		t.clearSelection()
+		if msg.String() != opKey(keymap.QuickCopy) {
+			t.outputPane().quick.reset()
+		}
 		return t, t.updateKey(msg)
 	case tea.MouseClickMsg:
+		t.clearSelection()
 		return t, t.updateClick(msg)
 	case tea.MouseWheelMsg:
 		return t, t.updateWheel(msg)
+	case tea.MouseMotionMsg:
+		row, col := t.outputCell(msg.X, msg.Y)
+		pane := t.outputPane()
+		return t, pane.sel.motion(pane.selPane(), row, col)
+	case tea.MouseReleaseMsg:
+		return t, t.updateRelease()
+	case selScrollMsg:
+		pane := t.outputPane()
+		if msg.sel != &pane.sel {
+			return t, nil
+		}
+		cmd := pane.sel.scroll(pane.selPane())
+		pane.syncFollowToViewport()
+		return t, cmd
 	case taskWorkflowMsg:
 		t.applyWorkflow(msg)
 		return t, nil
@@ -1043,13 +1063,7 @@ func (t *taskView) updateClick(msg tea.MouseClickMsg) tea.Cmd {
 	}
 	switch t.tab {
 	case taskTabOutput:
-		// A click on a tool call's line unfolds or folds it (task 168.4).
-		head := 0
-		if len(t.lanes) > 0 {
-			head = 1
-		}
-		pane := t.outputPane()
-		pane.toggleCall(pane.callAt(msg.Y - t.bodyY - head))
+		return t.pressOutput(msg)
 	case taskTabSteps:
 		cmd := t.detail.clickTimeline(msg.Y - t.bodyY)
 		return tea.Batch(cmd, t.followTimelineLane())
@@ -1065,6 +1079,62 @@ func (t *taskView) updateClick(msg tea.MouseClickMsg) tea.Cmd {
 		}
 	}
 	return nil
+}
+
+// outputCell is a screen position relative to the output pane's first cell.
+func (t *taskView) outputCell(x, y int) (row, col int) {
+	row, col = y-t.bodyY, x-1 // the root's frame
+	if len(t.lanes) > 0 {
+		row-- // the lane strip
+	}
+	if t.wide() {
+		col = x - t.railW - 2 // the middle pane's border and padding
+	}
+	return row, col
+}
+
+// pressOutput is a press on the Output tab: a code block's label copies it,
+// and anywhere else in the pane starts a selection (task 173). What a click
+// on a tool call's line does waits for the release.
+func (t *taskView) pressOutput(msg tea.MouseClickMsg) tea.Cmd {
+	pane := t.outputPane()
+	row, col := t.outputCell(msg.X, msg.Y)
+	if msg.Button != tea.MouseLeft || row < 0 || row >= pane.vp.Height() || col < 0 || col >= pane.vp.Width() {
+		return nil
+	}
+	y := pane.vp.YOffset() + row
+	a := anchorAt(pane.anchors, y)
+	if y < len(pane.feedLines) && codeLabelAt(pane.feedLines[y], a.sel, col) != "" {
+		text, ok := resolveDocs(pane.records, pane.recordSeqs(), a.rec)
+		if !ok {
+			return nil
+		}
+		return copyCodeCmd(text, a.block)
+	}
+	pane.sel.press(pane.selPane(), row, col, pane.now(), a.call != "")
+	return nil
+}
+
+// updateRelease is the button coming up over the output pane: a selection is
+// copied, and a press that never moved folds or unfolds the tool call it is
+// on (task 168.4).
+func (t *taskView) updateRelease() tea.Cmd {
+	pane := t.outputPane()
+	text, click := pane.sel.release(pane.selPane())
+	if text != "" {
+		return writeClipboardCmd("selection", text)
+	}
+	if click && t.tab == taskTabOutput {
+		pane.toggleCall(anchorAt(pane.anchors, pane.sel.from.line).call)
+	}
+	return nil
+}
+
+func (t *taskView) clearSelection() {
+	t.detail.sel.clear()
+	if t.laneDetail != nil {
+		t.laneDetail.sel.clear()
+	}
 }
 
 func (t *taskView) updateWheel(msg tea.MouseWheelMsg) tea.Cmd {

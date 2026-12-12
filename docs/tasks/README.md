@@ -186,6 +186,7 @@ the living engineering specification records implementation contracts.
 | [170](170-chat-polish.md) | Chat polish: question-card digits, `tui.chat.status_line`, shell passthrough (`alt+x`), image paste and a vim composer | 🔄 in progress (6/8) |
 | [171](171-chat-ask-another-agent-and-compare.md) | Ask another agent: fork a chat onto a different agent with an editable turn-0 context, and compare two answers | ✅ done (7/7) |
 | [172](172-independent-imported-issues.md) | Imported issues live their own lifecycle: no write-back, a snapshot with re-pull, upstream notes | ✅ done (7/7) |
+| [173](173-chat-quick-copy-and-selection.md) | Quick copy in the chat and task output: block labels, `alt+y`, code to the shell prompt; drag selection that stays in its pane | ✅ done (5/5) |
 
 ## How to add and update a task document
 

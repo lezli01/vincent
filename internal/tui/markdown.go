@@ -119,6 +119,9 @@ type mdBlock struct {
 	// info is a fenced block's info string, first word only. Empty for
 	// every other kind and for a fence that declared no language.
 	info string
+	// closed is a fenced block whose closing fence has arrived: one still
+	// being written is not yet offered for copying (task 173).
+	closed bool
 	// table is set on mdTable and nil everywhere else.
 	table *mdTableBlock
 }
@@ -135,7 +138,7 @@ func (b mdBlock) joined() string { return strings.Join(b.text, " ") }
 // (decision 4).
 func markdownLines(text string, width int) []string {
 	lines, _ := markdownBlockLines(text, width)
-	return lines
+	return unmarkLines(lines)
 }
 
 // markdownBlockLines is markdownLines plus, for every line it returns, the
@@ -295,7 +298,7 @@ func renderMDRefs(r *mdRefs, width int) []string {
 				{text: dest, style: r.linked(styleMDRef, dest, i+1)},
 			},
 		}
-		out = append(out, wrapLine(pl, width)...)
+		out = append(out, wrapMarked(pl, width)...)
 	}
 	return out
 }
@@ -328,16 +331,30 @@ func renderMDBlock(b mdBlock, width int) []string {
 		// The declared language, at the block's own rail. Dim and one word,
 		// because it labels the block rather than being part of it — and it
 		// is text, so a monochrome terminal reads it too.
-		out = append(out, wrapLine(paneLine{
+		head := wrapMarked(paneLine{
 			gutter:      gutterNone + mdCodeRail,
 			gutterStyle: styleMDMarker,
 			contPrefix:  gutterNone + mdCodeRail,
 			pre:         true,
 			segs:        []segment{{text: b.info, style: styleMDLang}},
-		}, width)...)
+		}, width)
+		for i, l := range head {
+			clean, sel := unmarkLine(l)
+			kind := lineChrome
+			if i == len(head)-1 && b.closed {
+				kind = lineCodeHead
+			}
+			head[i] = markLine(kind, sel.from, -1, clean)
+		}
+		out = append(out, head...)
 	}
-	for _, pl := range b.lines {
-		out = append(out, wrapLine(pl, width)...)
+	for i, pl := range b.lines {
+		body := wrapMarked(pl, width)
+		if i == 0 && b.kind == mdCode && b.info == "" && b.closed {
+			clean, sel := unmarkLine(body[0])
+			body[0] = markLine(lineCodeFirst, sel.from, -1, clean)
+		}
+		out = append(out, body...)
 	}
 	return out
 }
@@ -354,6 +371,7 @@ type mdPending struct {
 	fence   byte
 	fenceLn int
 	info    string
+	closed  bool
 	refs    *mdRefs
 }
 
@@ -385,6 +403,7 @@ func parseMarkdown(text string, refs *mdRefs) []mdBlock {
 		line := src[i]
 		if pend.open {
 			if isFenceClose(line, pend.fence, pend.fenceLn) {
+				pend.closed = true
 				flush()
 				continue
 			}
@@ -484,7 +503,7 @@ func (p mdPending) block() (mdBlock, bool) {
 		for _, l := range text {
 			lines = append(lines, codePaneLine(l, p.info))
 		}
-		return mdBlock{kind: mdCode, lines: lines, text: text, info: p.info}, true
+		return mdBlock{kind: mdCode, lines: lines, text: text, info: p.info, closed: p.closed}, true
 	case mdItem:
 		if p.isEmpty() {
 			return mdBlock{}, false
@@ -564,6 +583,7 @@ func itemPaneLine(depth int, marker, text string, refs *mdRefs) paneLine {
 	}
 	return paneLine{
 		gutter:      gutterNone + strings.Repeat("  ", depth) + marker,
+		keep:        cols(strings.Repeat("  ", depth) + marker),
 		gutterStyle: styleMDMarker,
 		segs:        inlineSegments(text, lipgloss.NewStyle(), 0, refs),
 	}
@@ -979,7 +999,7 @@ func rawBlockLines(text string, width int) ([]string, []int) {
 	out := make([]string, 0, len(src))
 	at := make([]int, 0, len(src))
 	for _, line := range src {
-		body := wrapLine(paneLine{
+		body := wrapMarked(paneLine{
 			gutter:      gutterNone,
 			gutterStyle: styleDim,
 			pre:         true,

@@ -154,6 +154,9 @@ type lineAnchor struct {
 	// shell is the chat shell run a line of its card belongs to (task
 	// 170), which enter folds and `a` attaches; 0 elsewhere.
 	shell int64
+	// sel is what of the line is text, and how it joins the one above, for
+	// a selection (task 173).
+	sel lineSel
 }
 
 // anchorAt is the anchor of the line at the given viewport offset.

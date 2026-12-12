@@ -285,6 +285,7 @@ var fixed = []Fixed{
 	{"chat conversation", "alt+g", "jump to the start of the conversation"},
 	{"chat conversation", "a", "attach the shell command under the cursor to the next prompt"},
 	{"chat shell", "enter", "run the command"},
+	{"chat shell", "ctrl+j", "add a line to the command"},
 	{"chat shell", "esc", "close the prompt"},
 	{"chat shell", "backspace", "delete the last character of the command"},
 	{"chat", "ctrl+v", "paste a clipboard image as a chip, or the clipboard's text"},

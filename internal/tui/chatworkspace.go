@@ -847,8 +847,10 @@ func (v *chatView) updateClick(msg tea.MouseClickMsg) tea.Cmd {
 		return nil
 	}
 	// The conversation's click targets are not on screen under the diff.
-	if !v.diff.open && v.updateConvClick(msg) {
-		return v.fetchVisibleTranscripts()
+	if !v.diff.open {
+		if cmd, ok := v.updateConvClick(msg); ok {
+			return tea.Batch(cmd, v.fetchVisibleTranscripts())
+		}
 	}
 	if !v.sideShown(v.termW) {
 		return nil

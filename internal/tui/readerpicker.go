@@ -46,6 +46,7 @@ const (
 	copyKindMarkdown copyKind = iota
 	copyKindPlain
 	copyKindCode
+	copyKindInline
 )
 
 // copyDoc is one assistant document offered to the picker: its text as the
@@ -78,32 +79,25 @@ type copyItem struct {
 	index int
 }
 
-// copyItemLabels are the three payloads (decision 5).
+// The payloads (task 076 decision 5; inline code since task 173).
 const (
 	copyLabelMarkdown = "markdown"
 	copyLabelPlain    = "plain text"
 	copyLabelCode     = "code block"
+	copyLabelInline   = "inline code"
 )
 
 // copyItemsFrom lists what can be copied out of one assistant document, in
-// the order a reader would look for them: the whole thing as its source, the
-// whole thing without the punctuation, then each fenced block.
+// the order a reader would look for them: each fenced block, each inline code
+// span, and then the whole thing as its source and without the punctuation.
+// The code leads since task 173: it is what is proposed to be run or pasted.
 func copyItemsFrom(group string, doc copyDoc) []copyItem {
 	clean := sanitizeText(doc.text)
 	if strings.TrimSpace(clean) == "" {
 		return nil
 	}
 	snippet := copySnippet(clean)
-	out := []copyItem{
-		{
-			group: group, label: copyLabelMarkdown, snippet: snippet,
-			text: clean, ref: doc, kind: copyKindMarkdown,
-		},
-		{
-			group: group, label: copyLabelPlain, snippet: snippet,
-			text: markdownPlainText(clean), ref: doc, kind: copyKindPlain,
-		},
-	}
+	var out []copyItem
 	blocks := codeBlocks(clean)
 	for i, code := range blocks {
 		label := copyLabelCode
@@ -117,7 +111,24 @@ func copyItemsFrom(group string, doc copyDoc) []copyItem {
 			ref: doc, kind: copyKindCode, index: i,
 		})
 	}
-	return out
+	for i, code := range inlineCodes(clean) {
+		out = append(out, copyItem{
+			group: group, label: copyLabelInline, snippet: copySnippet(code), text: code,
+			ref: doc, kind: copyKindInline, index: i,
+		})
+	}
+	return append(out, copyItem{
+		group: group, label: copyLabelMarkdown, snippet: snippet,
+		text: clean, ref: doc, kind: copyKindMarkdown,
+	}, copyItem{
+		group: group, label: copyLabelPlain, snippet: snippet,
+		text: markdownPlainText(clean), ref: doc, kind: copyKindPlain,
+	})
+}
+
+// runnable is whether a row is code, which a chat can put in its shell prompt.
+func (it copyItem) runnable() bool {
+	return it.kind == copyKindCode || it.kind == copyKindInline
 }
 
 // copyPayload re-derives one row's payload from a document's current source.
@@ -142,6 +153,12 @@ func copyPayload(text string, kind copyKind, index int) (string, bool) {
 			return "", false
 		}
 		return blocks[index], true
+	case copyKindInline:
+		spans := inlineCodes(clean)
+		if index < 0 || index >= len(spans) {
+			return "", false
+		}
+		return spans[index], true
 	}
 	return "", false
 }
@@ -210,12 +227,9 @@ func copySnippet(text string) string {
 type openCopyPickerMsg struct {
 	items   []copyItem
 	resolve func(seq int64) (string, bool)
-}
-
-// openCopyPicker turns a view's collected documents into that message.
-func openCopyPicker(docs []copyDoc, resolve func(seq int64) (string, bool)) tea.Cmd {
-	items := copyDocs(docs)
-	return func() tea.Msg { return openCopyPickerMsg{items: items, resolve: resolve} }
+	// run puts a code row in the chat's shell prompt (task 173), and is nil
+	// where there is none.
+	run func(text string) tea.Cmd
 }
 
 // pickText is what a chosen row puts on the clipboard: the document as it
@@ -245,6 +259,11 @@ type readerPicker struct {
 	page popupPage
 	// listTop is the popup line the list starts on, for a click (#1144).
 	listTop int
+	// runKey is the key that sends a code row to the shell prompt instead of
+	// the clipboard, "" where that is not offered; toShell reports it was the
+	// one that chose the row.
+	runKey  string
+	toShell bool
 }
 
 func newReaderPicker(items []copyItem) *readerPicker {
@@ -287,12 +306,16 @@ func (p *readerPicker) update(msg tea.KeyPressMsg) (run *copyItem, done bool, cm
 	case "pgup", "pgdown", "home", "end":
 		p.cursor = popupPageKey(msg.String(), p.cursor, len(p.matches()), p.page)
 		return nil, false, nil
-	case "enter":
+	case "enter", p.runKey:
+		p.toShell = p.runKey != "" && msg.String() == p.runKey
 		m := p.matches()
 		if len(m) == 0 {
 			return nil, true, nil
 		}
 		e := m[min(p.cursor, len(m)-1)]
+		if p.toShell && !e.runnable() {
+			return nil, false, nil // a whole message is not a command
+		}
 		return &e, true, nil
 	}
 	var c tea.Cmd
@@ -363,10 +386,22 @@ func (p *readerPicker) render(w, h int) string {
 		rows = append(rows, mark+style.Render(label)+
 			strings.Repeat(" ", max(pad-ansi.StringWidth(snippet), 1))+styleDim.Render(snippet))
 	}
-	shown, page := popupWindow(rows, entryRow, cursorRow, h-2-len(lines))
+	room := h - 2 - len(lines)
+	hint := ""
+	if p.runKey != "" && m[cursor].runnable() && room > 3 {
+		hint = styleDim.Render(" enter copy · " + p.runKey + " put it in the shell prompt")
+		room--
+	}
+	shown, page := popupWindow(rows, entryRow, cursorRow, room)
 	p.page = page
 	p.listTop = 1 + len(lines) // the frame's top edge, then the lines above
 	lines = append(lines, shown...)
+	if hint != "" {
+		for len(lines) < h-3 {
+			lines = append(lines, "")
+		}
+		lines = append(lines, hint)
+	}
 	return frame("copy", strings.Join(lines, "\n"), w, h, true)
 }
 
