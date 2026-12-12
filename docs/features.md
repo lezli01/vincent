@@ -549,8 +549,8 @@ In detail:
   by hand. It is offered only when the selected project qualifies.
 - An issues screen lays the selected project's issues — filed in vincent or
   imported from GitHub or Jira — out as a board of four lanes vincent derives from
-  each issue and its tasks: open, in progress, hand-off and done, stacked as
-  foldable sections with a count and a `!` badge for what waits on you, and
+  each issue and its tasks: open, in progress, hand-off and done, drawn as
+  columns of cards with a count and a `!` badge for what waits on you, and
   `done` hidden until `s` shows it. Each row carries the issue's state,
   labels, source and the tasks it started; the screen opens one to its Markdown-rendered description, its discussion thread
   and its active tasks, and a Work tab lists every task and chat it has,

@@ -46,7 +46,7 @@ a chat on the issue is `awaiting_input` — or an imported issue's tracker
 changed it since you last looked (its [upstream note](#imported-issues)). A
 `paused` task carries none. Attention can show on any lane, `done` included.
 
-The TUI's issues screen stacks the four lanes as foldable sections and hides
+The TUI's issues screen draws the lanes as columns of cards and hides
 `done` until `s` shows it. Each card's task cell is worded for its lane — an
 `in_progress` card names the task holding the main worktree and counts the
 side tasks and merge-backs still running; its keys are in

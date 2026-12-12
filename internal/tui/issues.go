@@ -166,9 +166,9 @@ type issuesView struct {
 	filter    textField
 	filtering bool
 
-	// showDone is `s`'s toggle (task 134 decision 5): shown, the default
-	// since the board's columns (task 150 decision 3), lists every state and
-	// draws `done` fourth; hidden lists `state=open` and draws three columns.
+	// showDone is `s`'s toggle (task 134 decision 5): hidden, the default,
+	// lists `state=open` and draws three columns; shown lists every state and
+	// draws `done` fourth (task 150 decision 10 as amended 2026-12-12).
 	// Session-only, and kept across a project switch.
 	showDone    bool
 	refreshWait bool
@@ -198,7 +198,7 @@ func newIssuesView() *issuesView {
 	fi := newTextField()
 	fi.SetPlaceholder("filter by id, title, label, kind, priority, author or source")
 	fi.SetPrompt("/")
-	v := &issuesView{now: time.Now, filter: fi, showDone: true, page: 1, w: newIssueWrites()}
+	v := &issuesView{now: time.Now, filter: fi, page: 1, w: newIssueWrites()}
 	v.reload = v.loadCmd
 	return v
 }
@@ -968,6 +968,10 @@ func (v *issuesView) bodyNotice(width int) []string {
 	case len(v.issues) == 0:
 		// The keys first (#1082): the CLI is not the way out from here.
 		line := "No issues yet — " + opKey(keymap.New) + " files one"
+		if !v.showDone {
+			// The listing held open issues only, so closed ones may exist.
+			line = "No open issues — " + opKey(keymap.New) + " files one, " + opKey(keymap.Scope) + " shows the done lane"
+		}
 		if v.syncable() {
 			line += ", " + issueSyncKey + " syncs from the project's issue source"
 		}

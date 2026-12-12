@@ -116,14 +116,14 @@ func TestIssuesColumnEdgesCountAndWarn(t *testing.T) {
 	}
 }
 
-// `done` is a column from the start and lists every state; `s` hides it,
-// listing open issues only, and shows it again.
+// `done` starts hidden, listing open issues only; `s` shows it as a fourth
+// column, listing every state, and hides it again.
 func TestIssuesDoneToggle(t *testing.T) {
 	v := newIssuesView()
 	v.client = offlineClient()
 	v.project = projectSel{id: 1, name: "api"}
-	if !v.showDone || len(v.listOptions().States) != 0 {
-		t.Fatalf("a fresh board has showDone=%v states=%v, want shown with no state filter", v.showDone, v.listOptions().States)
+	if v.showDone || !slices.Equal(v.listOptions().States, []string{"open"}) {
+		t.Fatalf("a fresh board has showDone=%v states=%v, want done hidden and open issues only", v.showDone, v.listOptions().States)
 	}
 	shown := boardFixture()
 	out := ansi.Strip(shown.render(140, 40))
@@ -133,19 +133,19 @@ func TestIssuesDoneToggle(t *testing.T) {
 		}
 	}
 
-	if _, cmd := v.updateKey(registryKey(t, "s")); cmd == nil {
-		t.Fatal("s did not re-list")
-	}
-	if v.showDone || !slices.Equal(v.listOptions().States, []string{"open"}) {
-		t.Fatal("s did not hide done")
-	}
 	v.issues, v.loaded = []apiclient.Issue{{ID: 1, State: "open", Lane: "open"}}, true
 	if got := strings.Join(issueLayout(v), ","); strings.Contains(got, "done") || strings.Count(got, "header:") != 3 {
 		t.Fatalf("hidden done drew %s, want three columns", got)
 	}
-	v.updateKey(registryKey(t, "s"))
+	if _, cmd := v.updateKey(registryKey(t, "s")); cmd == nil {
+		t.Fatal("s did not re-list")
+	}
 	if !v.showDone || len(v.listOptions().States) != 0 {
-		t.Fatal("s again did not show done")
+		t.Fatal("s did not show done")
+	}
+	v.updateKey(registryKey(t, "s"))
+	if v.showDone || !slices.Equal(v.listOptions().States, []string{"open"}) {
+		t.Fatal("s again did not hide done")
 	}
 }
 
