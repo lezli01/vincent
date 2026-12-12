@@ -393,7 +393,7 @@ func (f *repairForm) lines(width int) []string {
 		out = append(out, proseLines(styleDim, "starting the repair agent…", width)...)
 	default:
 		out = append(out, proseLines(styleDim,
-			"enter edit · "+opKey(keymap.Editor)+" $EDITOR · ctrl+s start the repair · ctrl+t task details · esc leave the form", width)...)
+			"enter edit · "+opName(keymap.Editor)+" $EDITOR · ctrl+s start the repair · ctrl+t task details · esc leave the form", width)...)
 	}
 	return out
 }

@@ -958,7 +958,7 @@ func (d *detail) updateKey(msg tea.KeyPressMsg) tea.Cmd {
 	case opKey(keymap.QuickCopy):
 		cmd, note := d.quick.step(func() []copyDoc {
 			return copyDocsFromRecords(d.records, d.recordSeqs())
-		}, msg.String())
+		}, keyText(msg.String()))
 		if note != "" {
 			d.actions.setNote(note)
 		}
@@ -1384,7 +1384,7 @@ func (d *detail) editRetryKey() tea.Cmd {
 	// Hinted wherever retry is, so it says why it did nothing (#1059).
 	if d.target().has(apiclient.ActionRetry) {
 		d.actions.setNote("edit+retry: this step has no prompt or command to edit — " +
-			opKey(keymap.Retry) + " retries it as it is")
+			opName(keymap.Retry) + " retries it as it is")
 	} else {
 		d.actions.setNote(unavailableText("edit+retry", d.target()))
 	}

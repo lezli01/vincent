@@ -687,7 +687,7 @@ func (v *pullRequestsView) openTask() tea.Cmd {
 	}
 	if row.pull.TaskID == nil {
 		// Nothing to open: say which keys give it a task (#1064).
-		v.status().note("no task claims this pull request — "+opKey(keymap.Add)+" creates one from it, l links an existing one", false)
+		v.status().note("no task claims this pull request — "+opName(keymap.Add)+" creates one from it, l links an existing one", false)
 		return nil
 	}
 	id := *row.pull.TaskID

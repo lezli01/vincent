@@ -573,7 +573,7 @@ func (a *actionBar) render(t taskActions) string {
 	parts := make([]string, 0, len(actionOps)+2)
 	for _, o := range actionOps {
 		if t.has(o.action) {
-			parts = append(parts, styleKey.Render(opKey(o.op))+" "+actionLabel(t, o.action))
+			parts = append(parts, styleKey.Render(opName(o.op))+" "+actionLabel(t, o.action))
 		}
 	}
 	line := " " + strings.Join(parts, styleDim.Render(" · "))

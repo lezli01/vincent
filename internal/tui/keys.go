@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"regexp"
+	"runtime"
 	"strings"
 	"sync/atomic"
 
@@ -30,6 +32,37 @@ func init() { setKeymap(keymap.Default()) }
 
 // opKey is the key op is bound to in the effective keymap.
 func opKey(op keymap.Op) string { return currentKeys.Load().km.Key(op) }
+
+// macKeyLabels is whether a key is named for a Mac keyboard, where Alt is the
+// Option key and its cap says ⌥ (task 174 decision 5). Only names change: the
+// registry, the handlers and `tui.keys` spell it `alt+` on every platform. It
+// follows the machine the TUI runs on, so over SSH to a Linux host a Mac
+// still reads `alt+`.
+var macKeyLabels = runtime.GOOS == "darwin"
+
+// opName is the key op is bound to, as a surface names it to the human.
+func opName(op keymap.Op) string { return keyText(opKey(op)) }
+
+// altChord finds an alt chord in text: `alt+`, an optional `shift+`, and the
+// letter it ends in, when it ends in a single one.
+var altChord = regexp.MustCompile(`\balt\+(shift\+)?([a-z]\b)?`)
+
+// keyText names every alt chord in text — one of vincent's own strings, a key,
+// a hint or a label — for the platform: `alt+d` is `⌥D` on a Mac and
+// `alt+shift+g` is `⌥⇧G`, while ctrl+ and a plain shift+ stay words. Never
+// for text an agent or a human wrote, nor for a key to be matched or saved.
+func keyText(text string) string {
+	if !macKeyLabels || !strings.Contains(text, "alt+") {
+		return text
+	}
+	return altChord.ReplaceAllStringFunc(text, func(chord string) string {
+		rest, shifted := strings.CutPrefix(strings.TrimPrefix(chord, "alt+"), "shift+")
+		if shifted {
+			return "⌥⇧" + strings.ToUpper(rest)
+		}
+		return "⌥" + strings.ToUpper(rest)
+	})
+}
 
 // setKeymap installs km and re-resolves the registry against it. A row km
 // leaves without a key — an unbound operation, a shadowed fixed key (task

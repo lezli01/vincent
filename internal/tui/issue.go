@@ -838,7 +838,7 @@ func (v *issueView) openTask() tea.Cmd {
 			return func() tea.Msg { return openChatMsg{id: id, projectID: pid, back: viewIssue} }
 		}
 		if mw == nil || mw.OccupantTaskID == nil {
-			v.status().note("the main worktree is free — no task to open · "+opKey(keymap.Chat)+" opens a chat on it", false)
+			v.status().note("the main worktree is free — no task to open · "+opName(keymap.Chat)+" opens a chat on it", false)
 			return nil
 		}
 		id, state, pid = *mw.OccupantTaskID, "", v.issue.ProjectID
@@ -1180,7 +1180,7 @@ func (v *issueView) threadLines(width int) []string {
 		return append(lines, styled(wrapText("⚠ could not read the comments: "+errString(v.commentsErr), width, hanging("  ")), styleBad)...)
 	}
 	if len(v.comments) == 0 {
-		return append(lines, styleDim.Render("  no comment yet · "+opKey(keymap.Comment)+" writes one"))
+		return append(lines, styleDim.Render("  no comment yet · "+opName(keymap.Comment)+" writes one"))
 	}
 	// A comment copied from the tracker is tagged with its provider's id (`github`), the
 	// spelling the Source section's provider row uses.

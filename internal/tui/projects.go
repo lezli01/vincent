@@ -599,7 +599,7 @@ func (p *projectsView) applySaved(msg projectSavedMsg) tea.Cmd {
 	}
 	if p.loaded && len(p.projects) == 0 {
 		p.firstRun = msg.project.Name + " is registered — enter goes to its board, where " +
-			opKey(keymap.New) + " starts its first task"
+			opName(keymap.New) + " starts its first task"
 	}
 	p.form = nil
 	p.selectedID = msg.project.ID

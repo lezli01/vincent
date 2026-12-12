@@ -220,7 +220,7 @@ func (p *palette) matches() []paletteEntry {
 	}
 	var exact, hits []scored
 	for _, e := range p.entries {
-		hay := e.label + " " + e.group + " " + e.key + " " + e.keywords
+		hay := e.label + " " + e.group + " " + e.key + " " + keyText(e.key) + " " + e.keywords
 		s, scattered := fuzzyScore(hay, words)
 		if strings.Contains(strings.ToLower(hay), q) {
 			exact = append(exact, scored{e, s, false})
@@ -363,7 +363,7 @@ func (p *palette) render(w, h int) string {
 	p.listTop = 1 + len(lines) // the frame's top edge, then the input
 	lines = append(lines, shown...)
 	if reserve {
-		full := wrapText(m[cursor].label, inner-1, wrapOpts{prefix: " ", indent: 1, maxLines: paletteReserve})
+		full := wrapText(keyText(m[cursor].label), inner-1, wrapOpts{prefix: " ", indent: 1, maxLines: paletteReserve})
 		lines = append(lines, styleDim.Render(strings.Repeat("─", inner)))
 		for i := range paletteReserve {
 			line := ""
@@ -413,7 +413,7 @@ func (p *palette) renderJump(w, h int) string {
 	lines = append(lines, shown...)
 	if reserve {
 		lines = append(lines, styleDim.Render(strings.Repeat("─", inner)))
-		for _, l := range wrapText(m[cursor].label, inner-1, wrapOpts{prefix: " ", indent: 1, maxLines: paletteReserve}) {
+		for _, l := range wrapText(keyText(m[cursor].label), inner-1, wrapOpts{prefix: " ", indent: 1, maxLines: paletteReserve}) {
 			lines = append(lines, styleTitle.Render(l))
 		}
 	}
@@ -425,7 +425,7 @@ func (p *palette) renderJump(w, h int) string {
 // the key is never cut, and when it leaves the label no room the label
 // shrinks to "…" first.
 func paletteRow(e paletteEntry, style lipgloss.Style, width int) string {
-	key := e.key
+	key := keyText(e.key)
 	if e.letter != "" {
 		key = e.letter
 	}
@@ -437,7 +437,7 @@ func paletteRow(e paletteEntry, style lipgloss.Style, width int) string {
 	}
 	kw := ansi.StringWidth(key)
 	// One cell between label and key, and one kept clear at the edge.
-	label := ansi.Truncate(e.label, max(width-kw-2, 1), "…")
+	label := ansi.Truncate(keyText(e.label), max(width-kw-2, 1), "…")
 	pad := max(width-ansi.StringWidth(label)-kw-1, 1)
 	return style.Render(label) + strings.Repeat(" ", pad) + styleKey.Render(key)
 }

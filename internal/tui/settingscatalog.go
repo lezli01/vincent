@@ -164,6 +164,7 @@ var settingsCatalog = []settingsCategory{
 			{path: "tui.chat.vim", label: "Vim keys", desc: "Insert and normal modes in the composer; enter still sends"},
 		}},
 		{"⌨ Keys", "", []settingsItem{
+			{path: "tui.option_shortcuts", label: "Option shortcuts while typing", desc: "On a Mac; off types every Option character, for letters such as ą"},
 			{path: "tui.keys", label: "Key bindings", desc: "enter lists every operation; press a key to bind it"},
 		}},
 	}},

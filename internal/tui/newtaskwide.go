@@ -317,7 +317,7 @@ func (n *newTask) widePane(w, h int) []string {
 		s.add(formSection(ic("▦ From"), "", strings.Split(n.rowValue(ntSource), "\n"), inner, n.cursor == ntSource), n.cursor == ntSource)
 	}
 	s.add(formSection("Title", styleDim.Render("what should the agent do?"), n.titleRows(), inner, n.cursor == ntTitle), n.cursor == ntTitle)
-	s.add(formSection(ic("≡ Description"), toneBlue.Render(opKey(keymap.Editor))+styleDim.Render(" $EDITOR"), n.descriptionRows(text), inner, n.cursor == ntDescription), n.cursor == ntDescription)
+	s.add(formSection(ic("≡ Description"), toneBlue.Render(opName(keymap.Editor))+styleDim.Render(" $EDITOR"), n.descriptionRows(text), inner, n.cursor == ntDescription), n.cursor == ntDescription)
 	s.add(formSection(ic("▤ Fields"), n.fieldsNote(), n.fieldRows(text), inner, n.cursor == ntFields), n.cursor == ntFields)
 
 	s.add(n.gitAndStart(inner))

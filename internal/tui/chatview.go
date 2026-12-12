@@ -2642,10 +2642,10 @@ func endedChatLine(chat *apiclient.Chat, width int) []string {
 			keys = append(keys, styleKey.Render(key)+" "+label)
 		}
 	}
-	add(opKey(keymap.ExportChat), "export")
+	add(opName(keymap.ExportChat), "export")
 	add(copyPickKey, "copy")
 	add(chatSearchKey, "search")
-	add(opKey(keymap.ChatMarkdown), "Markdown")
+	add(opName(keymap.ChatMarkdown), "Markdown")
 	out := []string{" " + styleDim.Render(ansi.Truncate("this chat is "+chatStateLabel(chat.State)+" and takes no more turns", max(width-1, 1), "…"))}
 	if len(keys) > 0 {
 		out = append(out, " "+ansi.Truncate(strings.Join(keys, styleDim.Render(" · ")), max(width-1, 1), "…"))
@@ -2738,7 +2738,7 @@ func failedTurnMeaning(reason string) string {
 
 // failedTurnNext is the next step a failed turn's reason calls for.
 func failedTurnNext(reason string) string {
-	retry := chatRetryKey + " sends the same prompt again"
+	retry := keyText(chatRetryKey) + " sends the same prompt again"
 	switch reason {
 	case "usage_limit":
 		return "the quota comes back on its own; once it has, " + retry

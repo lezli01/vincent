@@ -254,7 +254,7 @@ func (v *settingsView) renderBindings(width, height int) string {
 	b := v.bindings
 	head := []string{
 		styleTitle.Render("  Key bindings") + styleDim.Render(fmt.Sprintf("  ·  %d operations, %d changed", len(b.ops), len(b.overrides))),
-		styleDim.Render("  enter set by pressing the key · backspace back to the default · u undo · " + opKey(keymap.FreeText) + " type them all as text · esc back to Settings"),
+		styleDim.Render("  enter set by pressing the key · backspace back to the default · u undo · " + opName(keymap.FreeText) + " type them all as text · esc back to Settings"),
 	}
 	note := ""
 	if b.capturing {

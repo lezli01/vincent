@@ -224,7 +224,7 @@ func (v *chatView) queueLines(width int) []string {
 		// An idle chat whose queue is not paused has nothing that will run
 		// it (review F4); say how to start it.
 		text := fmt.Sprintf("%s waiting with no turn running. %s starts the next · %s clear queue",
-			countNoun(len(v.queue.Messages), "queued message"), chatQueueResumeKey, chatQueueClearKey)
+			countNoun(len(v.queue.Messages), "queued message"), keyText(chatQueueResumeKey), keyText(chatQueueClearKey))
 		lines = append(lines, "")
 		for _, l := range wrapText(text, max(width-1, 1), wrapOpts{indent: 2}) {
 			lines = append(lines, " "+styleWarn.Render(l))
@@ -236,7 +236,7 @@ func (v *chatView) queueLines(width int) []string {
 			why = title + " (" + v.queue.PauseReason + ")"
 		}
 		text := fmt.Sprintf("queue paused — the last turn ended %s, so %d queued message(s) wait. "+
-			"%s resume queue · %s clear queue", why, len(v.queue.Messages), chatQueueResumeKey, chatQueueClearKey)
+			"%s resume queue · %s clear queue", why, len(v.queue.Messages), keyText(chatQueueResumeKey), keyText(chatQueueClearKey))
 		lines = append(lines, "")
 		for _, l := range wrapText(text, max(width-1, 1), wrapOpts{indent: 2}) {
 			lines = append(lines, " "+styleWarn.Render(l))

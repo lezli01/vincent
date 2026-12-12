@@ -25,7 +25,7 @@ func helpTitle(ctx bindingContext) string {
 // It fits its width (task 135.1): the description is shed first, then the
 // scroll keys' names, and the close keys are never cut.
 func helpFooter(width int) string {
-	closeKeys := styleKey.Render(opKey(keymap.Help)) + styleDim.Render(" close  ") +
+	closeKeys := styleKey.Render(opName(keymap.Help)) + styleDim.Render(" close  ") +
 		styleKey.Render("esc") + styleDim.Render(" close")
 	scroll := styleKey.Render("↑↓ pgup pgdn home end") + styleDim.Render(" scroll  ")
 	desc := " " + styleDim.Render("the keys of the surface you were on, plus the global ones")
@@ -116,7 +116,7 @@ func helpLines(ctx bindingContext, github bool, st helpState, width int) []strin
 				// Palette-only navigation: the palette is its key.
 				key = opKey(keymap.Palette)
 			}
-			sec.rows = append(sec.rows, helpRow{key: key, label: r.label, dim: dim})
+			sec.rows = append(sec.rows, helpRow{key: keyText(key), label: keyText(r.label), dim: dim})
 		}
 		sections = append(sections, sec)
 	}
@@ -169,10 +169,10 @@ func helpLines(ctx bindingContext, github bool, st helpState, width int) []strin
 	// 025 — a second popup section is what made the difference visible).
 	if isHomeContext(ctx) {
 		addSection("answer form (while a task is waiting on you)", bindingsFor(ctxForm))
-		addSection("repair form ("+opKey(keymap.Repair)+" on a blocked task)", bindingsFor(ctxRepairForm))
-		addSection("follow-up form ("+opKey(keymap.FollowUp)+" on a finished task)", bindingsFor(ctxFollowUpForm))
+		addSection("repair form ("+opName(keymap.Repair)+" on a blocked task)", bindingsFor(ctxRepairForm))
+		addSection("follow-up form ("+opName(keymap.FollowUp)+" on a finished task)", bindingsFor(ctxFollowUpForm))
 	}
-	addSection("go to (from the "+opKey(keymap.GoTo)+" screens menu, by letter, or the "+opKey(keymap.Palette)+" palette)", nav)
+	addSection("go to (from the "+opName(keymap.GoTo)+" screens menu, by letter, or the "+opName(keymap.Palette)+" palette)", nav)
 	return layoutHelp(sections, width)
 }
 
@@ -264,9 +264,9 @@ func orientation(ctx bindingContext, tabs []taskViewTab) []helpRow {
 		}
 	case ctx == ctxTasks:
 		rows = []helpRow{
-			{key: opKey(keymap.OpenRow), label: "open the task — its workspace, tab by tab"},
-			{key: opKey(keymap.NextAttention), label: "jump to the next task or chat that needs you"},
-			{key: opKey(keymap.Palette), label: "find everything — every command, beside its key"},
+			{key: opName(keymap.OpenRow), label: "open the task — its workspace, tab by tab"},
+			{key: opName(keymap.NextAttention), label: "jump to the next task or chat that needs you"},
+			{key: opName(keymap.Palette), label: "find everything — every command, beside its key"},
 		}
 	}
 	return rows

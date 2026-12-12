@@ -137,7 +137,7 @@ func (v *settingsView) navPane(w, h int) []string {
 		path := v.info.ConfigPath
 		foot = append(foot, styleDim.Render(ansi.TruncateLeft(path, max(ansi.StringWidth(path)-inner, 0), "…")))
 	}
-	foot = append(foot, styleKey.Render(opKey(keymap.Editor))+styleDim.Render(" open in $EDITOR"))
+	foot = append(foot, styleKey.Render(opName(keymap.Editor))+styleDim.Render(" open in $EDITOR"))
 	for len(body) < h-2-len(foot) {
 		body = append(body, "")
 	}

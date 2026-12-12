@@ -242,7 +242,7 @@ func (t *taskView) taskWaitingCard(w int) []string {
 func taskRecoveryKeys(target taskActions) string {
 	var parts []string
 	for _, o := range footerActionOps {
-		key := opKey(o.op)
+		key := opName(o.op)
 		if key == "" || !target.has(o.action) || o.action == apiclient.ActionCancel || o.action == apiclient.ActionArchive {
 			continue
 		}

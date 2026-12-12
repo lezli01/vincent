@@ -215,7 +215,7 @@ func (p *projectsView) renderProjectDetail(pr apiclient.Project, height int) str
 		p.projectFact("running now", strconv.Itoa(pr.SlotsUsed)),
 		p.projectFact("running / cap", p.capCell(pr)),
 		"",
-		styleDim.Render("  enter select · e edit · " + opKey(keymap.Delete) + " remove"),
+		styleDim.Render("  enter select · e edit · " + opName(keymap.Delete) + " remove"),
 	}
 	return strings.Join(window(lines, 0, height), "\n")
 }
@@ -598,7 +598,7 @@ func (p *projectsView) emptyBody(rows []apiclient.Project) (string, bool) {
 		return styleDim.Render(fmt.Sprintf(
 			"\n  no projects match %q — esc to clear the filter\n", p.filter.Value())), true
 	default:
-		return styleDim.Render("\n  no projects registered — press " + opKey(keymap.Add) +
+		return styleDim.Render("\n  no projects registered — press " + opName(keymap.Add) +
 			" to add a repository, or run `vincent project add <path>`\n"), true
 	}
 }

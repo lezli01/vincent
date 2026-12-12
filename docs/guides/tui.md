@@ -3066,29 +3066,52 @@ the reason it cannot be restricted](../assets/tui-chat-compare.png)
 One conversation: the finished turns above, the running turn's live output below
 them, and a composer at the bottom.
 
-**On macOS, the chat's `alt+` keys need the terminal to send Option as Meta.**
 The composer owns every printable key, so the chat's own commands — the diff,
 rewind, the shell, the model, the chat switch, stash and history — are `alt+`
-chords, and a stock Terminal.app or iTerm2 turns Option into a character
-instead: Option+d types `∂`. Set Terminal's **Use Option as Meta key**
-(Settings › Profiles › Keyboard) or iTerm2's Option key to **Esc+** (Profiles ›
-Keys). Until then `ctrl+p` opens the palette, which reaches every command, and
-[`tui.keys`](#rebinding-keys) rebinds any of them.
+chords. On a Mac, Alt is the Option key.
 
-The TUI notices once per run and says so on the status line, on any screen with an `alt+` key: the board's and an issue's
-`alt+t`, the task and issue screens' `alt+.`, the chats board's `alt+w` and
-`alt+1` … `alt+9`, and the chat's own. It knows what the US layout's Option
-types for a letter (`∂`), a digit (`¡` for `alt+1`), a punctuation key (`≥` for
-`alt+.`, `≤` for `alt+,`) and a shifted letter (`˝`), and only a character
-whose chord the screen in front of you binds counts.
-In a text field — the composer, a filter — such a character may be meant (`ß`,
-`å`, `ç` and `π` are ordinary text), so it is said only when your next key takes
-the character back with `backspace` or is another such character; typing on
-says nothing. The dead keys — Option+e, i, n and u — send nothing when pressed,
-so the first press cannot be noticed, which is why no default is bound to one;
-if [`tui.keys`](#rebinding-keys) puts a command on `alt+w`, `alt+o`, `alt+.` or
-`alt+u`, what the next key releases (`´`, `ˆ`, `˜`, or an accented vowel such as
-`é`) is noticed instead.
+#### Option keys on a Mac
+
+On a Mac the TUI names these keys as your keyboard does: `⌥D` for `alt+d`, `⌥⇧G`
+for `alt+shift+g`. This guide and [`tui.keys`](#rebinding-keys) spell them
+`alt+`.
+
+**In a terminal with the kitty keyboard protocol** — Ghostty and kitty, for
+example — they work without any setup. The terminal tells vincent both the key
+and the character it types, and vincent chooses:
+
+- Outside a text field, the shortcut runs.
+- While you type, a plain ASCII character is typed, because on many keyboards
+  Option is the only way to write `@`, `[` or `$`. Any other character (`∂`, `ę`)
+  gives way to the shortcut on that key. So on a Hungarian keyboard `⌥4` types `$`
+  in the composer and opens the fourth chat from the chats board.
+- If you write letters with Option, as Polish does, set
+  [`tui.option_shortcuts: false`](../reference/configuration.md#tuioption_shortcuts)
+  and every Option character is typed while you type.
+
+A dead key, one that waits for the next letter to put an accent on, sends
+nothing when pressed, so a shortcut on it cannot run. Which keys are dead depends
+on your layout; rebind the shortcut with [`tui.keys`](#rebinding-keys).
+
+**In any other terminal**, such as Terminal.app, Option sends only the
+character until you change a setting:
+
+| Terminal | Setting |
+|---|---|
+| Terminal.app | **Use Option as Meta key** (Settings › Profiles › Keyboard) |
+| iTerm2 | Left Option key: **Esc+** (Profiles › Keys) |
+| Ghostty, inside tmux | `macos-option-as-alt = left` |
+
+Where a terminal can treat the two Option keys apart, choose the left one: the
+right one still types your layout's characters. Until then `ctrl+p` opens the
+palette, which reaches every command.
+
+The TUI notices once per run and says so on the status line, naming the setting
+for the terminal you are in. It knows the characters of the US layout, so it can
+name the shortcut you meant, and symbols such as `›` that other layouts type only
+with Option. In a text field the character may be meant (`ß`, `å` and `π` are
+ordinary text), so it speaks only when your next key is `backspace` or another
+such character.
 
 Your own messages are easy to find in it. A prompt is drawn as a right-aligned
 card titled `You` — as wide as it needs to be, up to about two thirds of the

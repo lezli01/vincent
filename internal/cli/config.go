@@ -419,6 +419,11 @@ func configFields() map[string]configField {
 			func(v *string) apiclient.ConfigPatch {
 				return apiclient.ConfigPatch{TUI: &apiclient.ConfigTUIPatch{Icons: v}}
 			}),
+		"tui.option_shortcuts": boolField(
+			func(c apiclient.Config) bool { return c.TUI.OptionShortcutsOn() },
+			func(b *bool) apiclient.ConfigPatch {
+				return apiclient.ConfigPatch{TUI: &apiclient.ConfigTUIPatch{OptionShortcuts: b}}
+			}),
 		// tui.chat (task 170): the chat header's status-line template, which
 		// the daemon validates as it will execute it, and the composer's
 		// modal layer.

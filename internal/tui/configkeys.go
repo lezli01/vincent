@@ -584,6 +584,12 @@ func configKeys() []configKey {
 			func(b bool) apiclient.ConfigPatch {
 				return apiclient.ConfigPatch{TUI: &apiclient.ConfigTUIPatch{Hyperlinks: &b}}
 			}),
+		boolKey("tui.option_shortcuts", "option shortcuts",
+			"on a Mac, Option runs its shortcut while you type unless it types plain ASCII (@ [ $); false always types the character",
+			func(c apiclient.Config) bool { return c.TUI.OptionShortcutsOn() },
+			func(b bool) apiclient.ConfigPatch {
+				return apiclient.ConfigPatch{TUI: &apiclient.ConfigTUIPatch{OptionShortcuts: &b}}
+			}),
 		// Task 170. The daemon parses and executes the template before it
 		// writes it, so a misspelled field comes back as the field error.
 		{
@@ -813,11 +819,12 @@ func defaultClientConfig() apiclient.Config {
 			ExtraMounts:      d.Container.ExtraMounts,
 		},
 		TUI: apiclient.ConfigTUI{
-			Board:  apiclient.ConfigBoard{GroupBy: boardGroupNames(d)},
-			Output: apiclient.ConfigOutput{Level: d.TUI.Output.Level},
-			Tabs:   d.TUI.Tabs,
-			Icons:  d.TUI.Icons,
-			Chat:   apiclient.ConfigChat{StatusLine: d.TUI.Chat.StatusLine, Vim: d.TUI.Chat.Vim},
+			Board:           apiclient.ConfigBoard{GroupBy: boardGroupNames(d)},
+			Output:          apiclient.ConfigOutput{Level: d.TUI.Output.Level},
+			Tabs:            d.TUI.Tabs,
+			Icons:           d.TUI.Icons,
+			OptionShortcuts: &d.TUI.OptionShortcuts,
+			Chat:            apiclient.ConfigChat{StatusLine: d.TUI.Chat.StatusLine, Vim: d.TUI.Chat.Vim},
 		},
 	}
 }

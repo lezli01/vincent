@@ -401,6 +401,12 @@ update:
 # used last, and the TUI says so. Unset, the TUI opens on the project you used
 # last.
 #
+# option_shortcuts is about typing with Option on a Mac, in a terminal that
+# tells vincent both the key and its character (Ghostty, kitty and others).
+# true runs the shortcut an Option key is bound to even while you type, unless
+# the key types a plain ASCII character such as @, [ or $. false always types
+# the character in a text field, for a layout that writes letters with Option.
+#
 # chat.status_line draws one line of your own in a chat's header, in place of
 # the context gauge and the turn count. It is a Go text/template over the
 # chat: .Model .Effort .Agent .PermissionMode .Branch .State .Cost
@@ -422,6 +428,7 @@ tui:
     level: normal
   # default_project: web
   # tabs: [issues, tasks]
+  # option_shortcuts: true
   # chat:
   #   status_line: "{{.Model}} · {{.ContextPercent}}%"
   #   vim: true

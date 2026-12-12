@@ -192,7 +192,7 @@ func (v *chatView) quickCopyKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	if key == "" || msg.String() != key {
 		return nil, false
 	}
-	cmd, note := v.quick.step(v.copyDocs, key)
+	cmd, note := v.quick.step(v.copyDocs, keyText(key))
 	if note != "" {
 		v.status().note(note, false)
 	}

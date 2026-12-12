@@ -826,6 +826,12 @@ type TUI struct {
 	// it from every config it reads. The daemon never reads it; it validates
 	// it.
 	Icons string `yaml:"icons"`
+	// OptionShortcuts lets an Option key run the shortcut it is bound to
+	// while a text field has the keyboard (task 174), when the character it
+	// types is not plain ASCII. On by default; off is for a layout whose
+	// letters are typed with Option, such as Polish. It matters only in a
+	// terminal that reports both the key and its character, on a Mac.
+	OptionShortcuts bool `yaml:"option_shortcuts"`
 	// Chat holds what a client applies to its chat view (task 170). The
 	// daemon never reads it; it validates it.
 	Chat ChatView `yaml:"chat"`
@@ -1387,9 +1393,10 @@ func Default() Config {
 			},
 			// normal is the level every version before task 129.11 opened
 			// at, so an absent key changes nothing.
-			Output: OutputView{Level: "normal"},
-			Tabs:   []string{"issues", "tasks", "chats"},
-			Icons:  "unicode",
+			Output:          OutputView{Level: "normal"},
+			Tabs:            []string{"issues", "tasks", "chats"},
+			Icons:           "unicode",
+			OptionShortcuts: true,
 		},
 	}
 }

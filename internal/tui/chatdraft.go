@@ -411,7 +411,7 @@ func (v *chatView) toggleStash() tea.Cmd {
 		replaced := v.draft.stash != ""
 		v.draft.stash, v.draft.stashDirty = text, true
 		v.composer.SetValue("")
-		note := "draft stashed — " + opKey(keymap.Stash) + " on an empty composer brings it back"
+		note := "draft stashed — " + opName(keymap.Stash) + " on an empty composer brings it back"
 		if replaced {
 			note += " (the previous stash was replaced)"
 		}

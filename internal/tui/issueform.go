@@ -591,7 +591,7 @@ func (f *issueForm) applySaved(msg issueFormSavedMsg) tea.Cmd {
 	switch {
 	case conflict && reason == apiclient.IssueReasonChanged:
 		f.stale, f.current = true, current
-		f.err = "the issue changed since this form read it — " + opKey(keymap.Refresh) +
+		f.err = "the issue changed since this form read it — " + opName(keymap.Refresh) +
 			" takes the current version and keeps your edits where they still apply"
 	default:
 		f.err = errString(msg.err)
@@ -730,7 +730,7 @@ func (f *issueForm) render(width, height int) string {
 		}
 		tail = append(tail, styled(wrapText(f.err, width, hanging("  ")), style)...)
 	}
-	tail = append(tail, ansi.Truncate(styleDim.Render("  ↑↓ move · enter edit · "+opKey(keymap.Editor)+
+	tail = append(tail, ansi.Truncate(styleDim.Render("  ↑↓ move · enter edit · "+opName(keymap.Editor)+
 		" $EDITOR (description) · ctrl+s save · esc close"), width, "…"))
 	height = max(height, 1)
 	if len(tail) >= height && tail[0] == "" {
@@ -798,7 +798,7 @@ func (f *issueForm) rowLines(r ifRow, width int) []string {
 func bodyPreview(body string) string {
 	body = strings.TrimSpace(body)
 	if body == "" {
-		return styleDim.Render("(empty — enter types, " + opKey(keymap.Editor) + " opens $EDITOR)")
+		return styleDim.Render("(empty — enter types, " + opName(keymap.Editor) + " opens $EDITOR)")
 	}
 	lines := strings.Split(body, "\n")
 	if len(lines) == 1 {

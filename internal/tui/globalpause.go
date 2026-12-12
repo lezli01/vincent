@@ -116,7 +116,7 @@ func (m *root) updateGlobalPause(msg globalPauseMsg) tea.Cmd {
 	g.pause, g.ok = msg.pause, true
 	switch msg.acted {
 	case pauseActedPause:
-		m.status.result("all work paused — "+opKey(keymap.PauseAll)+" continues it", false)
+		m.status.result("all work paused — "+opName(keymap.PauseAll)+" continues it", false)
 	case pauseActedContinue:
 		n := 0
 		if msg.pause.Resumed != nil {
@@ -201,7 +201,7 @@ func (g *globalPauseState) statusLine() string {
 	if g.pause.AwaitingInput > 0 {
 		fmt.Fprintf(&b, " · %d awaiting input", g.pause.AwaitingInput)
 	}
-	b.WriteString(" · " + opKey(keymap.PauseAll) + " continue")
+	b.WriteString(" · " + opName(keymap.PauseAll) + " continue")
 	return b.String()
 }
 

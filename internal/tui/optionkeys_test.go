@@ -11,6 +11,11 @@ import (
 // onMacOS runs a test as on macOS with the Option note not yet said.
 func onMacOS(t *testing.T) {
 	t.Helper()
+	// The note names the terminal in use (task 174): none here, so the
+	// sentence that covers them all.
+	for _, env := range []string{"TERM_PROGRAM", "TERM", "TMUX"} {
+		t.Setenv(env, "")
+	}
 	was := optionGOOS
 	optionGOOS = "darwin"
 	optionNoted.Store(false)
@@ -217,5 +222,36 @@ func TestPunctuationAltChordsDecode(t *testing.T) {
 		if got := decodePress(t, raw).String(); got != want {
 			t.Errorf("%q decodes as %q, want %q", raw, got, want)
 		}
+	}
+}
+
+// Task 174: another layout's Option symbol is noticed without a chord to
+// name — Hungarian Option+6 is `›`, which the US table does not list — and a
+// letter that has a key of its own on some layout never is.
+func TestOptionSymbolOfAnotherLayout(t *testing.T) {
+	onMacOS(t)
+	m := connectedChatRoot(t)
+	v := m.views[viewChat].(*chatView)
+	m.Update(key("ő"))
+	m.Update(backspace())
+	if v.status().text != "" {
+		t.Fatalf("ő raised: %s", v.status().text)
+	}
+	m.Update(key("›"))
+	m.Update(backspace())
+	if !strings.Contains(v.status().text, "Option typed ›") {
+		t.Fatalf("› then backspace said %q", v.status().text)
+	}
+}
+
+// Task 174: a terminal that reports the key itself is never told to change.
+func TestNoOptionNoteInTheFullMode(t *testing.T) {
+	onMacOS(t)
+	m := connectedChatRoot(t)
+	m.fullKeys = true
+	v := m.views[viewChat].(*chatView)
+	pressText(m, "∂∂")
+	if v.status().text != "" {
+		t.Fatalf("raised: %s", v.status().text)
 	}
 }

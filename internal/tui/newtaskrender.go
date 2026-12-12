@@ -123,7 +123,7 @@ func (n *newTask) render(width, height int) string {
 
 func (n *newTask) renderForm(width, height int) string {
 	if n.loadErr != nil {
-		return fmt.Sprintf("\n  %s\n\n  press "+opKey(keymap.Refresh)+" to retry\n",
+		return fmt.Sprintf("\n  %s\n\n  press "+opName(keymap.Refresh)+" to retry\n",
 			styleBad.Render("could not load the form: "+errString(n.loadErr)))
 	}
 	if !n.loaded {
@@ -477,7 +477,7 @@ func (n *newTask) descriptionSummary() string {
 		return ""
 	}
 	if text == "" {
-		return styleDim.Render("(none) · enter to type, " + opKey(keymap.Editor) + " for $EDITOR")
+		return styleDim.Render("(none) · enter to type, " + opName(keymap.Editor) + " for $EDITOR")
 	}
 	first, _, more := strings.Cut(text, "\n")
 	if more {
@@ -614,7 +614,7 @@ func (n *newTask) renderExpansion(row ntRow) []string {
 		return n.renderFields()
 	case n.mode == ntEditing && row == ntDescription:
 		return append(strings.Split(n.desc.View(), "\n"),
-			styleDim.Render("    esc leaves the field · "+opKey(keymap.Editor)+" (from the row) opens $EDITOR"))
+			styleDim.Render("    esc leaves the field · "+opName(keymap.Editor)+" (from the row) opens $EDITOR"))
 	}
 	if row == ntWorkflow && n.mode == ntNavigating {
 		return n.renderWorkflowDetail(n.workflow)

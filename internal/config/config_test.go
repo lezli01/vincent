@@ -143,10 +143,11 @@ agents:
 		// overrides everything else still runs every step on the host.
 		Container: Container{Runtime: "docker", MountAgentConfig: true, Network: true},
 		TUI: TUI{
-			Board:  BoardView{GroupBy: []BoardGroup{BoardGroupIssue}},
-			Output: OutputView{Level: "normal"},
-			Tabs:   []string{"issues", "tasks", "chats"},
-			Icons:  "unicode",
+			Board:           BoardView{GroupBy: []BoardGroup{BoardGroupIssue}},
+			Output:          OutputView{Level: "normal"},
+			Tabs:            []string{"issues", "tasks", "chats"},
+			Icons:           "unicode",
+			OptionShortcuts: true,
 		},
 	}
 	if !reflect.DeepEqual(cfg, want) {

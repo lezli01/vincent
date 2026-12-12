@@ -119,7 +119,7 @@ func (v *chatsView) bodyLines(width int) (lines []string, cursorRow int) {
 	}
 	if len(rows) == 0 {
 		if v.loaded {
-			return []string{styleDim.Render("  No chats. Press " + opKey(keymap.New) + " to start one.")}, 0
+			return []string{styleDim.Render("  No chats. Press " + opName(keymap.New) + " to start one.")}, 0
 		}
 		return []string{styleDim.Render("  …")}, 0
 	}

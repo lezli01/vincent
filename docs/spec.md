@@ -9546,6 +9546,7 @@ tui:                           # view preference; the daemon validates and relay
   # default_project: web       # the project the TUI opens on, by name; read at startup only (task 132.3)
   tabs: [issues, tasks, chats] # the main tabs, in order, from issues | tasks | chats; the first is where the TUI opens (task 136)
   icons: unicode               # unicode | nerd: the glyphs the TUI's icons are drawn in; nerd needs a Nerd Font (task 150.8)
+  option_shortcuts: true       # an Option key runs its chord while typing unless it types plain ASCII; false types it (task 174)
 ```
 
 *Amended 2026-11-18 (task 151).* `vincent fonts` and `U` on the daemon view install
@@ -17271,6 +17272,26 @@ stream for the live tail.
    stepping between issues keeps the issue's tab. The conversation's
    one-line fields — the search line and the shell prompt — scroll
    horizontally with the cursor, with a `…` at a cut edge.
+
+   *Amended 2026-12-12 (task 174).* **Option as Alt without a setting.** On
+   macOS, and over SSH (the keyboard may be a Mac's), the TUI asks the
+   terminal for the kitty keyboard protocol's all-keys-as-escape-codes and
+   associated-text modes, so an Option chord arrives as both the chord and the
+   character it types, whatever the terminal's Option setting. Off a text
+   field a chord the surface binds is the chord; an unbound one is its
+   character. In a text field a plain ASCII character is typed, since many
+   layouts have `@`, `[` or `$` only on Option, and any other yields to a
+   bound chord; `tui.option_shortcuts: false` (§12.3) types them all. While
+   §15's binding editor waits for a key, the chord is always the answer. A
+   modifier pressed alone, which these modes report, is dropped at the root,
+   and shift+space is a space. A terminal that grants the codes without the
+   text is asked for neither again. On a layout where a chord's key is dead it
+   still sends nothing. The Option note is for terminals without the modes; it
+   names the setting of the terminal in use, read from its environment, and
+   also recognises symbols only other layouts' Option types, without naming a
+   chord. On a Mac every surface names an alt chord by the key's cap, `⌥D`
+   and `⌥⇧G`; `ctrl+` and a plain `shift+` stay words, and `tui.keys`, the
+   binding editor and the note spell `alt+` on every platform.
 
    *Amended 2026-11-20 (task 160, issue #1014).* **Conversation focus.** The
    composer holds the keyboard by default, no longer always: `ctrl+f` hands it

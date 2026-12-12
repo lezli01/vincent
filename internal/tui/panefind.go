@@ -88,7 +88,7 @@ func (f *paneFind) highlight(lines []string) []string {
 // only while that key is bound.
 func (f *paneFind) bar(width int, note string) string {
 	key := opKey(keymap.Filter)
-	prompt := cmp.Or(key, "/")
+	prompt := cmp.Or(keyText(key), "/")
 	if f.typing {
 		return lineField(styleKey.Render(prompt), &f.buf, "  enter search · esc cancel", width)
 	}
@@ -98,7 +98,7 @@ func (f *paneFind) bar(width int, note string) string {
 	}
 	again := ""
 	if key != "" {
-		again = key + " again · "
+		again = keyText(key) + " again · "
 	}
 	text := fmt.Sprintf("%s%s  %s · n next · N previous · %sesc ends the search", prompt, f.query, count, again)
 	if note != "" {

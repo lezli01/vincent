@@ -233,8 +233,8 @@ func (v *issueView) issueTabWorkLines(rows []issueDetailRow, width, base int) []
 		lines = append(lines, ansi.Truncate(marker+v.workSummary()+styleDim.Render(" — tab for the work"), width, "…"))
 	}
 	if len(v.tasks) == 0 && len(v.chats) == 0 {
-		lines = append(lines, styleDim.Render("  no task yet · "+opKey(keymap.Add)+" starts one, "+
-			opKey(keymap.Chat)+" talks it through in a chat"))
+		lines = append(lines, styleDim.Render("  no task yet · "+opName(keymap.Add)+" starts one, "+
+			opName(keymap.Chat)+" talks it through in a chat"))
 	}
 	return lines
 }
@@ -251,7 +251,7 @@ func (v *issueView) workTabLines(rows []issueDetailRow, width, base int) []strin
 		lines = append([]string{""}, lines...)
 	}
 	if len(v.tasks) == 0 {
-		lines = append(lines, styleDim.Render("  no task yet · "+opKey(keymap.Add)+" starts one"))
+		lines = append(lines, styleDim.Render("  no task yet · "+opName(keymap.Add)+" starts one"))
 	}
 	for i, row := range rows {
 		if row.chat != nil || row.task.ID == 0 {
@@ -274,7 +274,7 @@ func (v *issueView) workTabLines(rows []issueDetailRow, width, base int) []strin
 	case v.chatsErr != nil:
 		lines = append(lines, styleDim.Render("  chats unavailable"))
 	case len(v.chats) == 0:
-		lines = append(lines, styleDim.Render("  no chat yet · "+opKey(keymap.Chat)+" opens one on the issue"))
+		lines = append(lines, styleDim.Render("  no chat yet · "+opName(keymap.Chat)+" opens one on the issue"))
 	}
 	for i, row := range rows {
 		c := row.chat

@@ -377,7 +377,7 @@ func (f *createPRForm) footer(width int) []string {
 	case f.editing:
 		status = "esc keeps this text and leaves the field · ctrl+s keeps it, pushes and creates"
 	default:
-		status = "enter edit · " + opKey(keymap.Editor) + " $EDITOR · space toggle draft · ctrl+s push and create · ctrl+o browser · esc leave"
+		status = "enter edit · " + opName(keymap.Editor) + " $EDITOR · space toggle draft · ctrl+s push and create · ctrl+o browser · esc leave"
 	}
 	for _, line := range wrapText(status, max(width-2, 1), wrapOpts{maxLines: 3}) {
 		out = append(out, style.Render("  "+line))

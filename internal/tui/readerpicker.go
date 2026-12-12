@@ -389,7 +389,7 @@ func (p *readerPicker) render(w, h int) string {
 	room := h - 2 - len(lines)
 	hint := ""
 	if p.runKey != "" && m[cursor].runnable() && room > 3 {
-		hint = styleDim.Render(" enter copy · " + p.runKey + " put it in the shell prompt")
+		hint = styleDim.Render(" enter copy · " + keyText(p.runKey) + " put it in the shell prompt")
 		room--
 	}
 	shown, page := popupWindow(rows, entryRow, cursorRow, room)

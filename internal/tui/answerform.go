@@ -564,7 +564,7 @@ func (f *answerForm) status() (lipgloss.Style, string) {
 	if f.noDetails {
 		details = ""
 	}
-	return styleDim, "space select · " + opKey(keymap.FreeText) + " type an answer · enter submit" + details + " · esc leave the form"
+	return styleDim, "space select · " + opName(keymap.FreeText) + " type an answer · enter submit" + details + " · esc leave the form"
 }
 
 // proseLines wraps one sentence of popup chrome — a subject, a hint, an error

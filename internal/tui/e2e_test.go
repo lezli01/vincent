@@ -48,6 +48,9 @@ func TestMain(m *testing.M) {
 	for _, env := range []string{"VINCENT_TASK_ID", "VINCENT_CHAT_ID"} {
 		_ = os.Unsetenv(env)
 	}
+	// Key names are the platform's (task 174): the suite reads them as every
+	// platform but a Mac spells them, and the Mac names have tests of their own.
+	macKeyLabels = false
 	code := m.Run()
 	_ = os.RemoveAll(tmp)
 	os.Exit(code)

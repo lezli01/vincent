@@ -286,7 +286,7 @@ func promptHint(pairs ...string) promptAnswers { return pairs }
 func (a promptAnswers) segs() []footerSeg {
 	out := make([]footerSeg, 0, len(a)/2)
 	for i := 0; i+1 < len(a); i += 2 {
-		out = append(out, footerSeg{text: styleKey.Render(a[i]) + " " + a[i+1], key: a[i]})
+		out = append(out, footerSeg{text: styleKey.Render(keyText(a[i])) + " " + a[i+1], key: a[i]})
 	}
 	return out
 }
@@ -518,9 +518,9 @@ func footerPinnedSegs(textField bool) []footerSeg {
 		palette, help, quit = opKey(keymap.PaletteAlt), opKey(keymap.HelpAlt), "ctrl+c"
 	}
 	segs := []footerSeg{
-		{text: styleKey.Render(palette) + styleDim.Render(" commands  "), key: palette, global: true},
-		{text: styleKey.Render(help) + styleDim.Render(" help  "), key: help, global: true},
-		{text: styleKey.Render(quit) + styleDim.Render(" quit"), key: quit, global: true},
+		{text: styleKey.Render(keyText(palette)) + styleDim.Render(" commands  "), key: palette, global: true},
+		{text: styleKey.Render(keyText(help)) + styleDim.Render(" help  "), key: help, global: true},
+		{text: styleKey.Render(keyText(quit)) + styleDim.Render(" quit"), key: quit, global: true},
 	}
 	// An operation a lenient load left unbound (task 128) has no key to pin.
 	out := segs[:0]
@@ -619,7 +619,7 @@ func footerTaskActionSegs(target taskActions) []footerSeg {
 		// Never droppable: it is the one way on for a task waiting on a
 		// question, and a short line sheds the other actions instead.
 		all = append(all, staged{apiclient.ActionAnswer, footerSeg{
-			text: styleAsk.Render(key + " " + label), key: key, counts: true,
+			text: styleAsk.Render(keyText(key) + " " + label), key: key, counts: true,
 		}})
 	}
 	for _, o := range footerActionOps {
@@ -639,7 +639,7 @@ func footerTaskActionSegs(target taskActions) []footerSeg {
 			label = actionLabel(target, o.action)
 		}
 		all = append(all, staged{o.action, footerSeg{
-			text: styleKey.Render(key) + " " + label, key: key, counts: true, droppable: true,
+			text: styleKey.Render(keyText(key)) + " " + label, key: key, counts: true, droppable: true,
 		}})
 	}
 	// Under a selection the state is only the cursor row's, and the marked
@@ -729,7 +729,7 @@ func footerRestSegs(bar *actionBar, target taskActions, attention attentionTally
 		// (#1153): one name everywhere.
 		if target.offersDiagnose() && target.openChatID == 0 && opKey(keymap.Diagnose) != "" {
 			segs = append(segs, footerSeg{
-				text: styleKey.Render(opKey(keymap.Diagnose)) + " diagnose", key: opKey(keymap.Diagnose), counts: true, droppable: true,
+				text: styleKey.Render(opName(keymap.Diagnose)) + " diagnose", key: opKey(keymap.Diagnose), counts: true, droppable: true,
 			})
 		}
 		if target.offersChat() && opKey(keymap.Chat) != "" {
@@ -738,7 +738,7 @@ func footerRestSegs(bar *actionBar, target taskActions, attention attentionTally
 				label = fmt.Sprintf("chat #%d", target.openChatID)
 			}
 			segs = append(segs, footerSeg{
-				text: styleKey.Render(opKey(keymap.Chat)) + " " + label, key: opKey(keymap.Chat), counts: true, droppable: true,
+				text: styleKey.Render(opName(keymap.Chat)) + " " + label, key: opKey(keymap.Chat), counts: true, droppable: true,
 			})
 		}
 	}
@@ -750,7 +750,7 @@ func footerRestSegs(bar *actionBar, target taskActions, attention attentionTally
 		// label (task 132 decision 53): `!` crosses projects, and the app
 		// header's badge says how much of it is elsewhere.
 		segs = append(segs, footerSeg{
-			text: styleWarn.Render(fmt.Sprintf("%s next attention (%d)", opKey(keymap.NextAttention), n)), key: opKey(keymap.NextAttention), global: true, droppable: true,
+			text: styleWarn.Render(fmt.Sprintf("%s next attention (%d)", opName(keymap.NextAttention), n)), key: opKey(keymap.NextAttention), global: true, droppable: true,
 		})
 	}
 	if retry {
@@ -786,11 +786,11 @@ func footerHintSegs(rows []binding) []footerSeg {
 		// An echo row is a global key the palette lists under its own global
 		// row, so it counts as one of the surface's main keys (#1073).
 		seg := footerSeg{key: r.key, counts: !r.noPalette || r.echo}
-		key, rest, ok := strings.Cut(r.hint, " ")
+		key, rest, ok := strings.Cut(keyText(r.hint), " ")
 		if !ok {
-			seg.text = styleKey.Render(r.hint)
+			seg.text = styleKey.Render(keyText(r.hint))
 		} else {
-			seg.text = styleKey.Render(key) + " " + styleDim.Render(rest)
+			seg.text = styleKey.Render(keyText(key)) + " " + styleDim.Render(rest)
 		}
 		out = append(out, seg)
 	}

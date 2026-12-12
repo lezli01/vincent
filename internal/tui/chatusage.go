@@ -174,7 +174,7 @@ func (v *chatView) gaugeCompactKey() string {
 	if v.compactCommand() == "" {
 		return ""
 	}
-	return opKey(keymap.Compact)
+	return opName(keymap.Compact)
 }
 
 // askCompact puts the compact confirmation up, or says why it cannot.
