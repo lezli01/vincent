@@ -135,6 +135,10 @@ func TestIssue801LiveBindingsDropDeadKeys(t *testing.T) {
 	if has(idle, "ctrl+x") {
 		t.Error("ctrl+x stop is offered with no running turn")
 	}
+	idle.shell.runs = []apiclient.ChatShellRun{{ID: 1, State: apiclient.ChatShellRunning}}
+	if !has(idle, "ctrl+x") {
+		t.Error("ctrl+x stop is not offered on an idle chat whose shell command runs")
+	}
 
 	ended := chatViewFixture()
 	ended.chat.State = "archived"

@@ -2218,10 +2218,10 @@ If the agent asks a question mid-turn the chat enters `awaiting_input` and the
 send keeps waiting, because the turn has not ended. Answer it from another
 terminal with [`vincent chat answer`](#vincent-chat-answer).
 
-A chat turn is bounded by the same two clocks a workflow step is: it fails with
-`timeout` past `defaults.agent_timeout` (60 minutes by default) and with
-`input_timeout` if nobody answers within `defaults.input_timeout` (24 hours).
-Either expiry kills the process, returns the chat to `idle` and releases its
+A chat turn has no time limit by default. Set
+[`chat.agent_timeout`](configuration.md#chat) and it fails with `timeout` past
+it; set `chat.input_timeout` and it fails with `input_timeout` when nobody
+answers in time. Either expiry kills the process, returns the chat to `idle` and releases its
 `max_parallel_chats` slot.
 
 Interrupting `vincent chat send` stops the polling, not the turn: the turn
@@ -2711,7 +2711,9 @@ vincent chat shell 12 'git status --short'
 vincent chat shell 12 'go test ./internal/store' --attach
 ```
 
-A command is stopped after two minutes, and its stored output (stdout and
+A command runs until it ends. [`vincent chat cancel`](#vincent-chat-cancel) stops
+it, and [`chat.shell_timeout`](configuration.md#chat) sets a limit. Interrupting
+`vincent chat shell` does not stop it. Its stored output (stdout and
 stderr combined) is capped at 256 KiB, with a closing line saying so when cut.
 One command runs at a time per chat. A second one is refused, and so is any
 command on an archived, closed or handed-off chat. A chat's `restricted`

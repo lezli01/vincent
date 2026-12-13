@@ -30,6 +30,9 @@ walked away — so it is that amendment extended once more, not excepted.
 *Alternative rejected:* a chat-specific pair of keys. It would have documented
 two names for one number and left an operator asking which one applied.
 
+*Superseded 2026-12-12 by [task 176](176-unlimited-chat-timeouts.md): a chat has
+its own limits under `chat:`, unlimited by default.*
+
 **2. The per-turn transcript is served over the API.** Adding only the SSE route
 would leave a reopened TUI showing finished turns as `ChatTurn.ResultText` and
 nothing else, and would leave §13.3's catch-up seam approximate for chats while

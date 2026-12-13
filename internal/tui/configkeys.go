@@ -180,6 +180,26 @@ func configKeys() []configKey {
 			func(s string) apiclient.ConfigPatch {
 				return apiclient.ConfigPatch{Defaults: &apiclient.ConfigDefaultsPatch{BackgroundWait: &s}}
 			}),
+		durationKey("chat.agent_timeout", "turn timeout", "how long one chat turn may run; unlimited is no limit",
+			func(c apiclient.Config) string { return c.Chat.AgentTimeout },
+			func(s string) apiclient.ConfigPatch {
+				return apiclient.ConfigPatch{Chat: &apiclient.ConfigChatLimitsPatch{AgentTimeout: &s}}
+			}),
+		durationKey("chat.input_timeout", "chat input timeout", "how long a chat waits for an answer; unlimited is no limit",
+			func(c apiclient.Config) string { return c.Chat.InputTimeout },
+			func(s string) apiclient.ConfigPatch {
+				return apiclient.ConfigPatch{Chat: &apiclient.ConfigChatLimitsPatch{InputTimeout: &s}}
+			}),
+		durationKey("chat.background_wait", "chat background wait", "how long a chat turn stays open for background work; 0 ends it at the first answer; unlimited is no limit",
+			func(c apiclient.Config) string { return c.Chat.BackgroundWait },
+			func(s string) apiclient.ConfigPatch {
+				return apiclient.ConfigPatch{Chat: &apiclient.ConfigChatLimitsPatch{BackgroundWait: &s}}
+			}),
+		durationKey("chat.shell_timeout", "chat shell timeout", "how long a command run from a chat may take; unlimited is no limit",
+			func(c apiclient.Config) string { return c.Chat.ShellTimeout },
+			func(s string) apiclient.ConfigPatch {
+				return apiclient.ConfigPatch{Chat: &apiclient.ConfigChatLimitsPatch{ShellTimeout: &s}}
+			}),
 		boolKey("delete_empty_branch_on_archive", "delete empty branch",
 			"delete an archived task's branch when it carries no commits",
 			func(c apiclient.Config) bool { return c.DeleteEmptyBranchOnArchive },
@@ -771,6 +791,12 @@ func defaultClientConfig() apiclient.Config {
 			CommandTimeout: d.Defaults.CommandTimeout.String(),
 			InputTimeout:   d.Defaults.InputTimeout.String(),
 			BackgroundWait: d.Defaults.BackgroundWait.String(),
+		},
+		Chat: apiclient.ConfigChatLimits{
+			AgentTimeout:   d.Chat.AgentTimeout.String(),
+			InputTimeout:   d.Chat.InputTimeout.String(),
+			BackgroundWait: d.Chat.BackgroundWait.String(),
+			ShellTimeout:   d.Chat.ShellTimeout.String(),
 		},
 		DeleteEmptyBranchOnArchive:  d.DeleteEmptyBranchOnArchive,
 		DeleteRemoteBranchOnArchive: d.DeleteRemoteBranchOnArchive,

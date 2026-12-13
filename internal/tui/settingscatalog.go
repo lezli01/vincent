@@ -59,10 +59,16 @@ var settingsCatalog = []settingsCategory{
 	}},
 	{"◷", "Timeouts", []settingsSection{
 		{"◷ When a workflow sets no limit", "", []settingsItem{
-			{path: "defaults.agent_timeout", label: "Agent step", desc: "The longest one agent step or chat turn may run", presets: []string{"30m", "1h", "2h", "4h"}},
+			{path: "defaults.agent_timeout", label: "Agent step", desc: "The longest one agent step may run", presets: []string{"30m", "1h", "2h", "4h"}},
 			{path: "defaults.command_timeout", label: "Command step", desc: "The longest one command step may run", presets: []string{"5m", "15m", "30m", "1h"}},
 			{path: "defaults.input_timeout", label: "Waiting for your answer", desc: "How long an agent's question stays open", presets: []string{"1h", "8h", "24h", "72h"}},
 			{path: "defaults.background_wait", label: "Background work", desc: "How long a run stays open for work the agent left running", presets: []string{"0s", "15m", "30m", "1h"}},
+		}},
+		{"◷ In a chat", "separate from the limits above", []settingsItem{
+			{path: "chat.agent_timeout", label: "Chat turn", desc: "The longest one chat turn may run", presets: []string{"unlimited", "1h", "2h", "4h"}},
+			{path: "chat.input_timeout", label: "Waiting for your answer", desc: "How long a question asked in a chat stays open", presets: []string{"unlimited", "8h", "24h", "72h"}},
+			{path: "chat.background_wait", label: "Background work", desc: "How long a chat turn stays open for work the agent left running", presets: []string{"unlimited", "0s", "30m", "1h"}},
+			{path: "chat.shell_timeout", label: "Shell command", desc: "The longest a command you run from a chat may take", presets: []string{"unlimited", "2m", "15m", "1h"}},
 		}},
 	}},
 	{"⎇", "Git & branches", []settingsSection{

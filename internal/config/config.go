@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
@@ -52,6 +53,51 @@ func (d *Duration) UnmarshalYAML(b []byte) error {
 func (d Duration) MarshalYAML() ([]byte, error) {
 	return []byte(d.String()), nil
 }
+
+// Limit is a bound on how long something may run: a Duration that can also be
+// `unlimited` (task 176). The word is the only spelling of no bound, because
+// zero already means something else on the keys that use this type: a
+// background wait of 0 ends the run at once.
+type Limit time.Duration
+
+// Unlimited is no bound. It is the longest duration there is, about 292
+// years, so a timer or a deadline armed with it needs no special case.
+const Unlimited = Limit(math.MaxInt64)
+
+// unlimitedWord is how Unlimited is written in config.yaml and on the wire.
+const unlimitedWord = "unlimited"
+
+// Std returns the value as a time.Duration.
+func (l Limit) Std() time.Duration { return time.Duration(l) }
+
+// String returns `unlimited` or the Go duration string form.
+func (l Limit) String() string {
+	if l == Unlimited {
+		return unlimitedWord
+	}
+	return time.Duration(l).String()
+}
+
+// UnmarshalYAML implements yaml.BytesUnmarshaler.
+func (l *Limit) UnmarshalYAML(b []byte) error {
+	var s string
+	if err := yaml.Unmarshal(b, &s); err != nil {
+		return fmt.Errorf("limit must be \"unlimited\" or a duration like \"60m\": %w", err)
+	}
+	if s == unlimitedWord {
+		*l = Unlimited
+		return nil
+	}
+	v, err := time.ParseDuration(s)
+	if err != nil {
+		return fmt.Errorf("invalid limit %q: want \"unlimited\" or a duration like \"60m\": %w", s, err)
+	}
+	*l = Limit(v)
+	return nil
+}
+
+// MarshalYAML implements yaml.BytesMarshaler.
+func (l Limit) MarshalYAML() ([]byte, error) { return []byte(l.String()), nil }
 
 // ByteSize is a byte count written in YAML as a human string ("512MB").
 //
@@ -171,6 +217,9 @@ type Config struct {
 	// would create every branch under the wrong name.
 	BranchTemplate string   `yaml:"branch_template"`
 	Defaults       Defaults `yaml:"defaults"`
+	// Chat holds a chat's own time limits (task 176). Defaults does not reach
+	// a chat.
+	Chat Chat `yaml:"chat"`
 	// DeleteEmptyBranchOnArchive deletes a task's branch at archive time when
 	// it carries no commits past its recorded base (§10, task 008). Default
 	// true: a workflow that never writes to the repository leaves a ref behind
@@ -1193,8 +1242,23 @@ func (b BoardView) validate() error {
 	return nil
 }
 
+// Chat bounds a chat's turns and shell commands (task 176, §11). Every key is
+// Unlimited by default: a person is at the other end, and can stop what runs.
+// They are separate from Defaults, which bounds unattended task work.
+type Chat struct {
+	// AgentTimeout bounds one turn's work; it pauses in awaiting_input.
+	AgentTimeout Limit `yaml:"agent_timeout"`
+	// InputTimeout bounds each wait for an answer in awaiting_input (§7.4).
+	InputTimeout Limit `yaml:"input_timeout"`
+	// BackgroundWait is Defaults.BackgroundWait for a chat turn. Zero ends
+	// every turn at the agent's first answer.
+	BackgroundWait Limit `yaml:"background_wait"`
+	// ShellTimeout bounds one command run from the chat (task 170).
+	ShellTimeout Limit `yaml:"shell_timeout"`
+}
+
 // Defaults holds fallback step timeouts, applied when a workflow step does
-// not declare its own.
+// not declare its own. They bound tasks only; a chat has Chat.
 type Defaults struct {
 	AgentTimeout   Duration `yaml:"agent_timeout"`
 	CommandTimeout Duration `yaml:"command_timeout"`
@@ -1332,6 +1396,12 @@ func Default() Config {
 			CommandTimeout: Duration(15 * time.Minute),
 			InputTimeout:   Duration(24 * time.Hour),
 			BackgroundWait: Duration(30 * time.Minute),
+		},
+		Chat: Chat{
+			AgentTimeout:   Unlimited,
+			InputTimeout:   Unlimited,
+			BackgroundWait: Unlimited,
+			ShellTimeout:   Unlimited,
 		},
 		DeleteEmptyBranchOnArchive: true,
 		// Deliberately not defaulted true beside its local sibling: this one
@@ -1487,6 +1557,21 @@ func (c Config) validate(lenient bool) error {
 	}
 	if c.Defaults.BackgroundWait < 0 {
 		return fmt.Errorf("defaults.background_wait must not be negative, got %s", c.Defaults.BackgroundWait)
+	}
+	for _, k := range []struct {
+		key string
+		val Limit
+	}{
+		{"chat.agent_timeout", c.Chat.AgentTimeout},
+		{"chat.input_timeout", c.Chat.InputTimeout},
+		{"chat.shell_timeout", c.Chat.ShellTimeout},
+	} {
+		if k.val <= 0 {
+			return fmt.Errorf("%s must be positive or \"unlimited\", got %s", k.key, k.val)
+		}
+	}
+	if c.Chat.BackgroundWait < 0 {
+		return fmt.Errorf("chat.background_wait must not be negative, got %s", c.Chat.BackgroundWait)
 	}
 	if c.Parallel.MaxParallel < 1 {
 		return fmt.Errorf("parallel.max_parallel must be at least 1, got %d", c.Parallel.MaxParallel)

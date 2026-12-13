@@ -182,7 +182,7 @@ var fixed = []Fixed{
 	{"chat", "alt+l", "retry the failed turn: send its prompt again"},
 	{"chat", "alt+c", "clear the queue"},
 	{"chat", "ctrl+j", "insert a newline in the message"},
-	{"chat", "ctrl+x", "stop the running turn"},
+	{"chat", "ctrl+x", "stop the running turn or shell command"},
 	{"chat", "ctrl+r", "how much of the conversation to show"},
 	{"chat", "pgup", "scroll the conversation back"},
 	// alt+shift+g since task 163 decision 1 (ctrl+g, task 071 decision 5's key,

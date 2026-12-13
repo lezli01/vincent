@@ -186,6 +186,22 @@ func configFields() map[string]configField {
 			func(v *string) apiclient.ConfigPatch {
 				return apiclient.ConfigPatch{Defaults: &apiclient.ConfigDefaultsPatch{BackgroundWait: v}}
 			}),
+		"chat.agent_timeout": str(func(c apiclient.Config) string { return c.Chat.AgentTimeout },
+			func(v *string) apiclient.ConfigPatch {
+				return apiclient.ConfigPatch{Chat: &apiclient.ConfigChatLimitsPatch{AgentTimeout: v}}
+			}),
+		"chat.input_timeout": str(func(c apiclient.Config) string { return c.Chat.InputTimeout },
+			func(v *string) apiclient.ConfigPatch {
+				return apiclient.ConfigPatch{Chat: &apiclient.ConfigChatLimitsPatch{InputTimeout: v}}
+			}),
+		"chat.background_wait": str(func(c apiclient.Config) string { return c.Chat.BackgroundWait },
+			func(v *string) apiclient.ConfigPatch {
+				return apiclient.ConfigPatch{Chat: &apiclient.ConfigChatLimitsPatch{BackgroundWait: v}}
+			}),
+		"chat.shell_timeout": str(func(c apiclient.Config) string { return c.Chat.ShellTimeout },
+			func(v *string) apiclient.ConfigPatch {
+				return apiclient.ConfigPatch{Chat: &apiclient.ConfigChatLimitsPatch{ShellTimeout: v}}
+			}),
 		"delete_empty_branch_on_archive": boolField(
 			func(c apiclient.Config) bool { return c.DeleteEmptyBranchOnArchive },
 			func(b *bool) apiclient.ConfigPatch { return apiclient.ConfigPatch{DeleteEmptyBranchOnArchive: b} }),

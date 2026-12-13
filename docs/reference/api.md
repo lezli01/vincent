@@ -3666,8 +3666,8 @@ Three more things to know:
   the task deletes its closed chats and their transcripts with it.
 - **Turns do not count toward the task's cost cap.** Their tokens and cost stay
   on the chat, so neither `max_task_cost_usd` nor the task's own cost rollup
-  sees them. `max_parallel_chats`, `agent_timeout` and `input_timeout` apply as
-  to any chat.
+  sees them. `max_parallel_chats` and the [`chat`](configuration.md#chat) limits
+  apply as to any chat.
 - **A task that runs in a [container](configuration.md#container)** has its
   chat's turns run in that container too. If the container is gone, the turn
   fails rather than running on your host. A turn interrupted by a daemon restart
@@ -4265,8 +4265,9 @@ container. It uses the daemon's shell (§8.3): `/bin/sh -c` on POSIX, `pwsh`
 on Windows. A run is not a turn and holds no `max_parallel_chats` slot. It
 is allowed while the chat is `idle`, `running` or `awaiting_input`, and
 refused `409 invalid_state` on a terminal chat or while another of the chat's
-commands is still running. It is stopped after 2 minutes (`timed_out`), and
-its combined stdout and stderr are capped at 256 KiB, with `truncated` set
+commands is still running. It runs until it ends, the chat is cancelled, or it passes
+[`chat.shell_timeout`](configuration.md#chat) (`timed_out`), which is unlimited by
+default. Its combined stdout and stderr are capped at 256 KiB, with `truncated` set
 and a closing marker line. A run object has `id`, `chat_id`, `command`,
 `state` (`running`, `exited`, `timed_out`, `interrupted`, `canceled` or
 `failed`), `exit_code`, `started_at`, `ended_at`, `output_bytes`,
@@ -4422,11 +4423,10 @@ These failure reasons are worth knowing:
   re-run, unlike a task's step: re-running would re-send your message into a
   session that died with the process. The chat returns to `idle`.
 - **`timeout` / `input_timeout`** — the turn ran past
-  [`defaults.agent_timeout`](configuration.md#defaults), or the chat sat in
-  `awaiting_input` past `defaults.input_timeout`. The process tree is killed,
-  the chat returns to `idle` and its `max_parallel_chats` slot is released. The
-  two clocks are the ones a workflow step gets, with no chat-specific key and
-  no per-turn override.
+  [`chat.agent_timeout`](configuration.md#chat), or the chat sat in
+  `awaiting_input` past `chat.input_timeout`. Both are unlimited by default. The process tree is killed,
+  the chat returns to `idle` and its `max_parallel_chats` slot is released. There
+  is no per-turn override.
 - **`checkpoint_failed`** — vincent could not snapshot the chat's worktree
   before the turn (the worktree is not a git repository any more, the disk is
   full, git failed). The agent was never started, so nothing ran without a

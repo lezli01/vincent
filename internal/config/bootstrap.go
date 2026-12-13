@@ -46,6 +46,17 @@ defaults:
   input_timeout: 24h
   background_wait: 30m
 
+# Time limits for chats, apart from the defaults above, which bound tasks only.
+# Each is "unlimited" or a duration like 60m. agent_timeout bounds one turn,
+# input_timeout each wait for your answer, and shell_timeout one command you
+# run from a chat. background_wait is the same wait as above, for a chat turn;
+# there 0 ends every turn at the agent's first answer.
+chat:
+  agent_timeout: unlimited
+  input_timeout: unlimited
+  background_wait: unlimited
+  shell_timeout: unlimited
+
 # Delete a task's branch when it is archived and carries no commits past the
 # base it was cut from — the branch a workflow that never writes to the
 # repository leaves behind. A branch holding any commit is always kept, and a

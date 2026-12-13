@@ -56,7 +56,6 @@ max_parallel_tasks: 3
 
 # Fallback step timeouts, used when a workflow step declares none.
 # input_timeout bounds each wait for an answer to an agent's input request.
-# Both clocks bound a chat turn as well as a workflow step.
 # (awaiting_input, §7.4); on expiry the attempt fails under the retry policy.
 # background_wait is how long an agent run stays open for work the agent left
 # running in the background; 0 ends every run at the agent's first answer.
@@ -65,6 +64,17 @@ defaults:
   command_timeout: 15m
   input_timeout: 24h
   background_wait: 30m
+
+# Time limits for chats, apart from the defaults above, which bound tasks only.
+# Each is "unlimited" or a duration like 60m. agent_timeout bounds one turn,
+# input_timeout each wait for your answer, and shell_timeout one command you
+# run from a chat. background_wait is the same wait as above, for a chat turn;
+# there 0 ends every turn at the agent's first answer.
+chat:
+  agent_timeout: unlimited
+  input_timeout: unlimited
+  background_wait: unlimited
+  shell_timeout: unlimited
 
 # Delete a task's branch when it is archived and carries no commits past the
 # base it was cut from — the branch a workflow that never writes to the
@@ -563,10 +573,10 @@ strings (`45m`, `1h30m`, `90s`). The three timeouts must be positive;
 
 | Key | Applies to |
 |---|---|
-| `agent_timeout` | One attempt of an agent step, **and one chat turn** |
+| `agent_timeout` | One attempt of an agent step |
 | `command_timeout` | One attempt of a command step, and checks |
-| `input_timeout` | Each wait in `awaiting_input` — measured **per request**, so a new question starts a fresh window — on a task **and on a chat** |
-| `background_wait` | How long a claude run stays open after the agent ends a turn while work it started in the background is still running — on a task **and on a chat** |
+| `input_timeout` | Each wait in `awaiting_input` — measured **per request**, so a new question starts a fresh window |
+| `background_wait` | How long a claude run stays open after the agent ends a turn while work it started in the background is still running |
 
 A timed-out process is killed and the attempt counts as a failure under the
 normal retry policy. The step clock **pauses** while a task is
@@ -574,11 +584,7 @@ normal retry policy. The step clock **pauses** while a task is
 
 Workflow `defaults:` and per-step fields override these.
 
-A [chat](cli.md#vincent-chat) turn gets `agent_timeout` and `input_timeout`
-verbatim, with the same pause rule and **no override**: `defaults:` and per-step
-fields are workflow things, and a chat has no workflow. An expiry fails the turn
-with `timeout` or `input_timeout`, kills the process tree, returns the chat to
-`idle` and releases its `max_parallel_chats` slot.
+These bound tasks only. A chat has its own limits, under [`chat`](#chat).
 
 `background_wait` is for an agent that runs something in the background — a test
 suite, a CI watch — and ends its turn saying it will report back. Claude Code
@@ -587,12 +593,45 @@ running. So vincent keeps the run open until the work finishes and the agent
 answers. The wait restarts each time the agent ends a turn, and it counts
 against `agent_timeout`. When it runs out, vincent ends the run on the agent's
 last answer as a success, and Claude Code stops whatever is still running —
-for example a dev server nobody stopped. Until then a chat turn shows as
-running and the chat takes no new message; cancel the turn if you don't want
-to wait. `0` ends every run at the agent's first answer and kills the background
+for example a dev server nobody stopped. `0` ends every run at the agent's first answer and kills the background
 work, which is how vincent behaved before this key existed. Only the claude
 adapter has background work; codex, cursor and copilot runs end at their
 answer regardless.
+
+### `chat`
+
+```yaml
+chat:
+  agent_timeout: unlimited
+  input_timeout: unlimited
+  background_wait: unlimited
+  shell_timeout: unlimited
+```
+
+Time limits for [chats](../guides/tui.md#chats). Each is `unlimited`, the
+default, or a Go duration string (`90m`, `24h`). `defaults:` does not reach a
+chat, and a chat has no per-turn override.
+
+| Key | Applies to |
+|---|---|
+| `agent_timeout` | One turn. The clock pauses in `awaiting_input` and starts again at your answer |
+| `input_timeout` | Each wait for your answer in `awaiting_input` |
+| `background_wait` | How long a claude turn stays open after the agent's answer while background work it started is still running, as [`defaults.background_wait`](#defaults) does for a step |
+| `shell_timeout` | One command you run from the chat (`alt+x`, `vincent chat shell`) |
+
+A turn past `agent_timeout` or `input_timeout` fails with `timeout` or
+`input_timeout`, its process tree is killed and the chat returns to `idle`. A
+command past `shell_timeout` is killed and ends `timed_out`. `background_wait`
+may be `0`, which ends every turn at the agent's first answer; the other three
+must be positive or `unlimited`.
+
+With no limit, nothing but you ends a turn that hangs, a question you never
+answer, or a background server the agent left running. Until then the chat keeps
+its [`max_parallel_chats`](#max_parallel_chats) slot and messages you send it
+wait in its queue. `ctrl+x` or `vincent chat cancel` stops the turn and any
+running command. On claude, one background task can be
+[stopped alone](../guides/tui.md#watching-what-a-chat-is-running). A turn's
+transcript is still capped by [`transcript_max_bytes`](#transcript_max_bytes).
 
 ### `delete_empty_branch_on_archive`
 

@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestChatViewDefaults: tui.chat ships empty, so an absent block changes no
@@ -140,5 +141,21 @@ func TestChatKeysEditInPlace(t *testing.T) {
 				t.Errorf("tui.chat = %+v after the edit\n%s", cfg.TUI.Chat, out)
 			}
 		})
+	}
+}
+
+// TestChatLimits: one key set leaves the others unlimited, and a background
+// wait of zero keeps its own meaning (task 176).
+func TestChatLimits(t *testing.T) {
+	cfg, err := Load(writeConfig(t, "chat:\n  agent_timeout: 90m\n  background_wait: 0s\n  shell_timeout: unlimited\n"))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	want := Chat{AgentTimeout: Limit(90 * time.Minute), InputTimeout: Unlimited, ShellTimeout: Unlimited}
+	if cfg.Chat != want {
+		t.Errorf("chat = %+v, want %+v", cfg.Chat, want)
+	}
+	if got := Unlimited.String(); got != "unlimited" {
+		t.Errorf("Unlimited renders %q", got)
 	}
 }

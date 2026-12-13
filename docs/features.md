@@ -169,8 +169,8 @@ Claude Code without stopping the turn. See
 
 **Run a command without leaving the chat.** `alt+x` opens a one-line shell
 prompt; the daemon runs the command in the chat's directory — the task's
-worktree or container for a chat on a task — under a fixed 2-minute timeout
-and a 256 KiB output cap, and draws it as a card. Its output reaches the agent
+worktree or container for a chat on a task — with a 256 KiB output cap, until it
+ends or you stop it, and draws it as a card. Its output reaches the agent
 only if you attach it (`a` on the card), and then on the next turn alone.
 **Paste an image** with `ctrl+v`, or paste a path to one, and the composer
 gets an `[image N]` chip the agent receives as a file — on codex and copilot,
@@ -263,9 +263,9 @@ not resolve stays prose; the message is never refused for one
 Drive one from the TUI's own **chats board and chat workspace**
 ([guide](guides/tui.md#chats)), from
 [`vincent chat`](reference/cli.md#vincent-chat), or over the
-[`/v1/chats` routes](reference/api.md#chats). A chat turn is bounded by the same
-`agent_timeout` and `input_timeout` a workflow step is, so a conversation
-nobody comes back to gives its slot up rather than holding it forever. No chat
+[`/v1/chats` routes](reference/api.md#chats). A chat has no time limits unless
+you [set some](reference/configuration.md#chat): a turn, a question and a shell
+command last until they end or you stop them. No chat
 route is exposed as an MCP tool.
 
 ## Express the workflow the work needs

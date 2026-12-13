@@ -39,7 +39,7 @@ func TestFailedTurnSaysWhatNextAndRetries(t *testing.T) {
 func TestStopWithNothingRunningSaysSo(t *testing.T) {
 	v := chatViewFixture()
 	v.updateKey(tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl})
-	if v.status().text != "no turn is running — nothing to stop" {
+	if v.status().text != "nothing is running here — nothing to stop" {
 		t.Fatalf("ctrl+x said %q", v.status().text)
 	}
 }

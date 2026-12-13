@@ -136,6 +136,9 @@ type Config struct {
 	// lives in the daemon, and a project may override it either way.
 	BranchTemplate string         `json:"branch_template"`
 	Defaults       ConfigDefaults `json:"defaults"`
+	// Chat is the `chat:` block (task 176). A daemon that predates it leaves
+	// every field empty.
+	Chat ConfigChatLimits `json:"chat"`
 	// DeleteEmptyBranchOnArchive deletes a task's branch at archive time when
 	// it has no commits past its base (§10). DeleteRemoteBranchOnArchive does
 	// the same to its upstream counterpart, and is honoured only on an
@@ -277,6 +280,15 @@ type ConfigDefaults struct {
 	CommandTimeout string `json:"command_timeout"`
 	InputTimeout   string `json:"input_timeout"`
 	BackgroundWait string `json:"background_wait"`
+}
+
+// ConfigChatLimits are a chat's time limits (§12.3), each "unlimited" or a
+// duration string.
+type ConfigChatLimits struct {
+	AgentTimeout   string `json:"agent_timeout"`
+	InputTimeout   string `json:"input_timeout"`
+	BackgroundWait string `json:"background_wait"`
+	ShellTimeout   string `json:"shell_timeout"`
 }
 
 // ConfigAgents are the four §9 adapters' configured binaries.
@@ -486,6 +498,7 @@ type ConfigPatch struct {
 	MaxParallelChats            *int                    `json:"max_parallel_chats,omitempty"`
 	BranchTemplate              *string                 `json:"branch_template,omitempty"`
 	Defaults                    *ConfigDefaultsPatch    `json:"defaults,omitempty"`
+	Chat                        *ConfigChatLimitsPatch  `json:"chat,omitempty"`
 	DeleteEmptyBranchOnArchive  *bool                   `json:"delete_empty_branch_on_archive,omitempty"`
 	DeleteRemoteBranchOnArchive *bool                   `json:"delete_remote_branch_on_archive,omitempty"`
 	ArchiveTasksOnIssueClose    *bool                   `json:"archive_tasks_on_issue_close,omitempty"`
@@ -522,6 +535,14 @@ type ConfigDefaultsPatch struct {
 	CommandTimeout *string `json:"command_timeout,omitempty"`
 	InputTimeout   *string `json:"input_timeout,omitempty"`
 	BackgroundWait *string `json:"background_wait,omitempty"`
+}
+
+// ConfigChatLimitsPatch is the optional half of ConfigChatLimits.
+type ConfigChatLimitsPatch struct {
+	AgentTimeout   *string `json:"agent_timeout,omitempty"`
+	InputTimeout   *string `json:"input_timeout,omitempty"`
+	BackgroundWait *string `json:"background_wait,omitempty"`
+	ShellTimeout   *string `json:"shell_timeout,omitempty"`
 }
 
 // ConfigEnvironmentPatch is the optional half of ConfigEnvironment.

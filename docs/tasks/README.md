@@ -189,6 +189,7 @@ the living engineering specification records implementation contracts.
 | [173](173-chat-quick-copy-and-selection.md) | Quick copy in the chat and task output: block labels, `alt+y`, code to the shell prompt; drag selection that stays in its pane | ✅ done (5/5) |
 | [174](174-mac-option-shortcuts.md) | Option shortcuts on a Mac without terminal setup: the kitty full keyboard mode, `tui.option_shortcuts`, `⌥` key names, a note naming the terminal in use | ✅ done (5/5) |
 | [175](175-chat-running-work.md) | What a chat is running: subagents and commands above the composer (`alt+j`), their details, stopping one background task | ✅ done (6/6) |
+| [176](176-unlimited-chat-timeouts.md) | No time limits on a chat by default: the `chat:` block, apart from `defaults:` | ✅ done (3/3) |
 
 ## How to add and update a task document
 

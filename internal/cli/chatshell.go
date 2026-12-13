@@ -19,8 +19,8 @@ import (
 )
 
 // chatShellPoll is how often `vincent chat shell` reads a running command's
-// row. The daemon caps a command at two minutes, so a quarter second is a
-// few hundred cheap reads at most.
+// row. A row is a cheap local read, and a quarter second keeps a quick command
+// feeling quick.
 const chatShellPoll = 250 * time.Millisecond
 
 // chatFailure prints the daemon's message for err and exits 1, the way the
@@ -40,7 +40,8 @@ func newChatShellCmd() *cobra.Command {
 			"it — and runs under the daemon's shell: /bin/sh on Linux and macOS, pwsh on " +
 			"Windows. It is not a turn: the agent sees nothing of it unless the finished run " +
 			"is attached, and then only on the chat's next turn.\n\n" +
-			"A command is stopped after two minutes, and its stored output is capped at " +
+			"A command runs until it ends: `vincent chat cancel` stops it, and " +
+			"chat.shell_timeout in config.yaml sets a limit. Its stored output is capped at " +
 			"256 KiB. One command runs at a time per chat; a second is refused, as is any " +
 			"command on an archived, closed or handed-off chat.\n\n" +
 			"--attach marks the finished run for the chat's next prompt. --json prints the " +
@@ -144,7 +145,7 @@ func chatShellExit(cmd *cobra.Command, run *apiclient.ChatShellRun) error {
 func chatShellEnding(state string) string {
 	switch state {
 	case apiclient.ChatShellTimedOut:
-		return "timed out (the daemon stops a command after two minutes)"
+		return "timed out (it ran past chat.shell_timeout)"
 	case apiclient.ChatShellInterrupted:
 		return "was interrupted: the daemon stopped while it ran"
 	case apiclient.ChatShellCanceled:

@@ -46,6 +46,8 @@ type configResponse struct {
 	// internal/worktree rather than in a default here.
 	BranchTemplate string         `json:"branch_template"`
 	Defaults       configDefaults `json:"defaults"`
+	// Chat is the `chat:` block (task 176): "unlimited" or a duration each.
+	Chat configChatLimits `json:"chat"`
 	// The §10 branch-cleanup pair (task 008). Both are reported because the
 	// remote one is inert without the local one, and a client showing only the
 	// key that is on would describe a policy that cannot run.
@@ -155,6 +157,13 @@ type configDefaults struct {
 	CommandTimeout string `json:"command_timeout"`
 	InputTimeout   string `json:"input_timeout"`
 	BackgroundWait string `json:"background_wait"`
+}
+
+type configChatLimits struct {
+	AgentTimeout   string `json:"agent_timeout"`
+	InputTimeout   string `json:"input_timeout"`
+	BackgroundWait string `json:"background_wait"`
+	ShellTimeout   string `json:"shell_timeout"`
 }
 
 type agentPath struct {
@@ -313,6 +322,12 @@ func configBody(cfg config.Config) configResponse {
 			InputTimeout:   cfg.Defaults.InputTimeout.String(),
 			BackgroundWait: cfg.Defaults.BackgroundWait.String(),
 		},
+		Chat: configChatLimits{
+			AgentTimeout:   cfg.Chat.AgentTimeout.String(),
+			InputTimeout:   cfg.Chat.InputTimeout.String(),
+			BackgroundWait: cfg.Chat.BackgroundWait.String(),
+			ShellTimeout:   cfg.Chat.ShellTimeout.String(),
+		},
 		DeleteEmptyBranchOnArchive:  cfg.DeleteEmptyBranchOnArchive,
 		DeleteRemoteBranchOnArchive: cfg.DeleteRemoteBranchOnArchive,
 		ArchiveTasksOnIssueClose:    cfg.ArchiveTasksOnIssueClose,
@@ -469,6 +484,7 @@ type configPatch struct {
 	MaxParallelChats            *int               `json:"max_parallel_chats"`
 	BranchTemplate              *string            `json:"branch_template"`
 	Defaults                    *defaultsPatch     `json:"defaults"`
+	Chat                        *chatLimitsPatch   `json:"chat"`
 	DeleteEmptyBranchOnArchive  *bool              `json:"delete_empty_branch_on_archive"`
 	DeleteRemoteBranchOnArchive *bool              `json:"delete_remote_branch_on_archive"`
 	ArchiveTasksOnIssueClose    *bool              `json:"archive_tasks_on_issue_close"`
@@ -504,6 +520,13 @@ type defaultsPatch struct {
 	CommandTimeout *string `json:"command_timeout"`
 	InputTimeout   *string `json:"input_timeout"`
 	BackgroundWait *string `json:"background_wait"`
+}
+
+type chatLimitsPatch struct {
+	AgentTimeout   *string `json:"agent_timeout"`
+	InputTimeout   *string `json:"input_timeout"`
+	BackgroundWait *string `json:"background_wait"`
+	ShellTimeout   *string `json:"shell_timeout"`
 }
 
 type environmentPatch struct {
@@ -649,6 +672,12 @@ func (p configPatch) sets() []config.Set {
 		addIfString(add, "defaults.command_timeout", d.CommandTimeout)
 		addIfString(add, "defaults.input_timeout", d.InputTimeout)
 		addIfString(add, "defaults.background_wait", d.BackgroundWait)
+	}
+	if c := p.Chat; c != nil {
+		addIfString(add, "chat.agent_timeout", c.AgentTimeout)
+		addIfString(add, "chat.input_timeout", c.InputTimeout)
+		addIfString(add, "chat.background_wait", c.BackgroundWait)
+		addIfString(add, "chat.shell_timeout", c.ShellTimeout)
 	}
 	addIfBool(add, "delete_empty_branch_on_archive", p.DeleteEmptyBranchOnArchive)
 	addIfBool(add, "delete_remote_branch_on_archive", p.DeleteRemoteBranchOnArchive)
