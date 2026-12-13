@@ -59,6 +59,10 @@ const (
 // empty, which is what tells the two apart.
 const SkipReasonCondition = "condition"
 
+// NoTimeoutMS is a step_run's timeout_ms or check_timeout_ms when the attempt
+// ran with no limit (task 177). Zero already means "not recorded".
+const NoTimeoutMS = -1
+
 // Project is a registered local git repository (spec §5.1).
 type Project struct {
 	ID               int64
@@ -543,8 +547,8 @@ type StepRun struct {
 	ModelSource    string
 	EffortSource   string
 	PermissionMode string // agent.PermissionMode: full-auto|restricted
-	TimeoutMS      int64
-	CheckTimeoutMS int64
+	TimeoutMS      int64  // NoTimeoutMS = the attempt ran with no limit
+	CheckTimeoutMS int64  // likewise
 	Shell          string // resolved shell name for a command step
 	WorkDir        string
 	// HeadStart and HeadEnd are the worktree's HEAD sha when this attempt

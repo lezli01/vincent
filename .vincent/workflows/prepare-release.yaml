@@ -885,9 +885,9 @@ steps:
         check: go build ./... && go run mage.go test && go run mage.go vuln
         # The check is the sweep's own three legs, which `sweep` is given 40
         # minutes for. Left unset it would inherit the daemon's command
-        # timeout (15m by default) rather than this step's `timeout`, and a
-        # suite plus a three-platform govulncheck cut off there blocks a
-        # repair whose work was sound.
+        # timeout rather than this step's `timeout`: unlimited by default, so
+        # a hung sweep would never end, and shorter than this suite plus a
+        # three-platform govulncheck where an operator set one.
         check_timeout: 40m
         prompt: |
           This repository is being prepared for a release and a pre-release

@@ -179,9 +179,10 @@ steps:
 
       1. You may stop and ask, but asking is expensive here and nobody may be
          watching. A question parks this task in awaiting_input, where it holds
-         its concurrency slot with your process alive, and if it goes
-         unanswered the step fails on the input timeout — there is no path
-         where an unanswered question falls back to your own judgement. So ask
+         its concurrency slot with your process alive until it is
+         answered, or until the step fails on an input timeout where one is
+         set — there is no path where an unanswered question falls back to
+         your own judgement. So ask
          only where the skill's questions are load-bearing: an answer that
          changes the YAML and that you cannot settle from the repository, its
          agent instructions, or the workflows already in both registries.
@@ -496,9 +497,10 @@ steps:
          merge: with on_conflict: agent and a checked resolver, counted in the
          envelope; everywhere else merge stays at block.
       3. Verification. A step that changes state a command can check carries a
-         check:, and check_timeout where that check can outlast the daemon's
-         command timeout — it never inherits the step's own timeout. An
-         agent's claim that it worked is not verification.
+         check:, and check_timeout where that check can hang — the daemon's
+         command timeout it falls back to is unlimited by default, and it
+         never inherits the step's own timeout. An agent's claim that it
+         worked is not verification.
       4. Typed inputs. A value the prompt tells a human to bury in the task
          description becomes a declared field under fields:, with a type, a
          pattern where one exists, and a label where its name is a slug a
@@ -522,9 +524,10 @@ steps:
          whose replay is not provably safe; allow_failure: true where a red
          result is data a later guard reads; retry_backoff where retrying
          immediately cannot help. timeout on a step whose hang is likelier
-         than its slow work, rather than the daemon's default; input_timeout
-         on a step that can wait on a question nobody may be there to answer,
-         since the wait holds the task's slot.
+         than its slow work, since the daemon sets no limit by default;
+         input_timeout on a step that can wait on a question nobody may be
+         there to answer, since the wait holds the task's slot for as long as
+         it lasts.
       7. Human mechanism, deliberately chosen. A manual gate sits immediately
          before the effect it authorizes and names what to inspect.
          on_input: require only where the conversation genuinely is part of the
@@ -996,9 +999,10 @@ steps:
 
       1. You may stop and ask, but asking is expensive here and nobody may be
          watching. A question parks this task in awaiting_input, where it holds
-         its concurrency slot with your process alive, and if it goes
-         unanswered the step fails on the input timeout — there is no path
-         where an unanswered question falls back to your own judgement. So ask
+         its concurrency slot with your process alive until it is
+         answered, or until the step fails on an input timeout where one is
+         set — there is no path where an unanswered question falls back to
+         your own judgement. So ask
          only where an answer changes the YAML and you cannot settle it from
          the task, the project's existing triggers and workflows, or the
          repository. Batch what you must ask into as few exchanges as you can,

@@ -468,8 +468,8 @@ func waitFor(t *testing.T, cond func() bool) {
 // is answered, and neither ends it (task 176).
 func TestDefaultsDoNotBoundAChat(t *testing.T) {
 	h := newHarness(t)
-	h.cfg.Defaults.AgentTimeout = config.Duration(time.Millisecond)
-	h.cfg.Defaults.InputTimeout = config.Duration(time.Millisecond)
+	h.cfg.Defaults.AgentTimeout = config.Limit(time.Millisecond)
+	h.cfg.Defaults.InputTimeout = config.Limit(time.Millisecond)
 	t.Setenv("FAKEAGENT_SCENARIO", "ask-question")
 	c := h.chat(t)
 

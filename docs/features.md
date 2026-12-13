@@ -310,7 +310,7 @@ can carry a `check` command, and the step advances only when both its body and
 its check succeed. A retry receives the actual failure, so the next attempt can
 correct the work rather than guess what happened.
 
-Timeouts are enforced, retry counts are bounded, and exhausted steps become
+Timeouts you set are enforced, retry counts are bounded, and exhausted steps become
 `blocked` instead of being silently skipped. From there a person can retry,
 edit the step for this task and retry, skip it, or cancel the task.
 

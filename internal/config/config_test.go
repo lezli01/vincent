@@ -79,13 +79,13 @@ agents:
 		MaxParallelTasks: 9,
 		MaxParallelChats: 3,
 		Defaults: Defaults{
-			AgentTimeout:   Duration(90 * time.Minute),
-			CommandTimeout: Duration(90 * time.Second),
-			InputTimeout:   Duration(36 * time.Hour),
+			AgentTimeout:   Limit(90 * time.Minute),
+			CommandTimeout: Limit(90 * time.Second),
+			InputTimeout:   Limit(36 * time.Hour),
 			// The file's `defaults:` names three keys and not this one, so
 			// task 133's wait survives beside them rather than collapsing to
 			// zero — which would quietly bring back the killed-work bug.
-			BackgroundWait: Duration(30 * time.Minute),
+			BackgroundWait: Unlimited,
 		},
 		// The file bounds tasks and says nothing about chats, which stay
 		// unlimited: `defaults:` does not reach them (task 176).
@@ -674,13 +674,15 @@ func TestLoadRejectsInvalid(t *testing.T) {
 		"negative duration":     "defaults:\n  command_timeout: -5m\n",
 		// Zero is the documented opt-out (task 133); below it means nothing.
 		"negative background wait": "defaults:\n  background_wait: -1m\n",
-		// The word is the only spelling of no limit (task 176).
+		// The word is the only spelling of no limit (tasks 176, 177).
+		"zero agent step":               "defaults:\n  agent_timeout: 0s\n",
+		"zero command step":             "defaults:\n  command_timeout: 0s\n",
+		"zero step input":               "defaults:\n  input_timeout: 0s\n",
 		"zero chat turn":                "chat:\n  agent_timeout: 0s\n",
 		"zero chat input":               "chat:\n  input_timeout: 0s\n",
 		"zero chat shell":               "chat:\n  shell_timeout: 0s\n",
 		"negative chat background wait": "chat:\n  background_wait: -1m\n",
 		"unknown chat limit word":       "chat:\n  agent_timeout: forever\n",
-		"unlimited is a chat's alone":   "defaults:\n  agent_timeout: unlimited\n",
 		"zero cap":                      "max_parallel_tasks: 0\n",
 		"bad log level":                 "log_level: verbose\n",
 		"non-loopback listen":           "listen: 0.0.0.0:8080\n",
@@ -993,5 +995,24 @@ func TestTUIIcons(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the error %q does not say %q", err, want)
 		}
+	}
+}
+
+// TestStepLimits: a step's fallback limits are unlimited until the file sets
+// one, and the one it sets leaves the others alone (task 177).
+func TestStepLimits(t *testing.T) {
+	unlimited := Defaults{
+		AgentTimeout: Unlimited, CommandTimeout: Unlimited, InputTimeout: Unlimited, BackgroundWait: Unlimited,
+	}
+	if got := Default().Defaults; got != unlimited {
+		t.Errorf("defaults = %+v, want every limit unlimited", got)
+	}
+	cfg, err := Load(writeConfig(t, "defaults:\n  command_timeout: 15m\n  input_timeout: unlimited\n  background_wait: 0s\n"))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	want := Defaults{AgentTimeout: Unlimited, CommandTimeout: Limit(15 * time.Minute), InputTimeout: Unlimited}
+	if cfg.Defaults != want {
+		t.Errorf("defaults = %+v, want %+v", cfg.Defaults, want)
 	}
 }

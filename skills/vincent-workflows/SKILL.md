@@ -4,7 +4,7 @@ description: Create, edit, review, and validate vincent workflow YAML under .vin
 license: LICENSE.txt
 metadata:
   author: lezli01
-  version: 1.5.5
+  version: 1.5.6
 ---
 
 # vincent Workflows
@@ -225,13 +225,14 @@ itself; `if` to guard it.
   fails the same way. Both retry fields bind to an attempt: `manual`,
   `parallel`, `condition`, `break`, `loop`, and `include` refuse them, so put
   a group's retries on its sub-steps.
-- Time bounds. `timeout` ends an attempt (daemon defaults: 60m agent, 15m
-  command); on a `parallel` or `loop` it bounds the whole group. Tighten it
-  where a hang is likelier than slow work. `check_timeout` bounds the `check`
-  on its own and defaults to the daemon's command timeout, never the step's
-  `timeout`. `input_timeout` bounds each wait in `awaiting_input` (default
-  24h); shorten it on a step whose question nobody may be there to answer,
-  because the slot is held for the whole wait.
+- Time bounds. There are none by default: a step with no limit runs until it
+  ends or a human cancels it, unless the daemon's `defaults:` set one.
+  `timeout` ends an attempt; on a `parallel` or `loop` it bounds the whole
+  group. Set it where a hang is likelier than slow work. `check_timeout`
+  bounds the `check` on its own and defaults to the daemon's command timeout,
+  never the step's `timeout`. `input_timeout` bounds each wait in
+  `awaiting_input`; set it on a step whose question nobody may be there to
+  answer, because the slot is held for the whole wait.
 
 **Agent step.** `prompt`; `agent`, `model`, and `effort` only for a specific
 capability (Cursor has no effort; Copilot model ids are free-form, and Copilot

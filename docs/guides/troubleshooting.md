@@ -947,8 +947,8 @@ to spend it. Nothing is lost either way, but nothing is free either.
 Three things that surprise people:
 
 - **You overshoot by up to one attempt.** An agent reports what it spent when it
-  finishes, so the attempt that crosses the line has already run. `agent_timeout`
-  is what bounds a single run.
+  finishes, so the attempt that crosses the line has already run. A `timeout`
+  or `agent_timeout` is what bounds a single run, and neither is set by default.
 - **The cap counts one task.** Every lane of a `fan_out` step is its own task
   with its own budget, so a tree can spend a multiple of it. To cap the tree as
   a whole, set
@@ -1051,8 +1051,8 @@ It is waiting on you. It is pinned to the top of the board with a badge; press
 unattended.
 
 Note that `awaiting_input` **keeps its concurrency slot** — the agent process is
-alive mid-step. A forgotten question does occupy a slot until `input_timeout`
-(default 24h) expires.
+alive mid-step. A forgotten question does occupy a slot until you answer it or
+cancel the task. Set `input_timeout` to end the wait on its own.
 
 ### A task is stuck in `queued`
 

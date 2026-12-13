@@ -265,6 +265,17 @@ func TestStepDetailsRendersEveryGroupForARecordedAttempt(t *testing.T) {
 	}
 }
 
+// No limit is a recorded fact, not a missing one (task 177).
+func TestStepRecordedMS(t *testing.T) {
+	for ms, want := range map[int64]string{
+		apiclient.NoTimeoutMS: "unlimited", 0: stepInputNotRecorded, 600_000: "10m00s",
+	} {
+		if got := stepRecordedMS(ms); got != want {
+			t.Errorf("stepRecordedMS(%d) = %q, want %q", ms, got, want)
+		}
+	}
+}
+
 // A row written before the record existed must not read as an attempt that was
 // handed nothing. Every field says so in words instead.
 func TestStepDetailsSaysNotRecordedForAPreMigrationAttempt(t *testing.T) {

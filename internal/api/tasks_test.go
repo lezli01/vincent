@@ -58,7 +58,7 @@ func newTaskHarness(t *testing.T, agentTimeout time.Duration, withRunner bool) *
 	cfg := func() config.Config {
 		c := config.Default()
 		if agentTimeout > 0 {
-			c.Defaults.AgentTimeout = config.Duration(agentTimeout)
+			c.Defaults.AgentTimeout = config.Limit(agentTimeout)
 		}
 		return c
 	}

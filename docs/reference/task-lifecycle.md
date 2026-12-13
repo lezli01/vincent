@@ -122,7 +122,7 @@ each lane's step exactly as it was.
 **`awaiting_input` keeps its concurrency slot.** The agent process is alive
 mid-step, idle on its stdin; killing or re-queueing it would lose the very
 session the answer belongs to. So a forgotten question does occupy a slot, until
-`input_timeout` (default 24h) expires.
+you answer it, cancel the task, or `input_timeout` expires where one is set.
 
 **`blocked` is a resting state, not a failure.** Nothing is silently abandoned:
 a step that exhausts its retries stops and waits for a person, and the task keeps

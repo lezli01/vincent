@@ -129,7 +129,7 @@ Decisions fixed during the design interview; the rest of this document elaborate
 | 19 | Name | `vincent` |
 | 20 | v1 scope | Everything above, both agent adapters |
 | 21 | Agent/model/effort selection | Adapter-native values; per-step resolution `step > task override > workflow defaults > adapter default` with agent-scoped inheritance; options probed ad hoc from the installed CLIs, merged with a curated catalog, free text always allowed (§8.6, §9.6) |
-| 22 | Agent input requests | Structured requests only (`question`/`permission`); new `awaiting_input` state that keeps its slot; step clock pauses, bounded by `input_timeout` (default 24h); normalized schema + raw passthrough; `POST /v1/tasks/{id}/answer`; per-adapter capability (claude yes, codex no); `on_input: wait\|deny` opt-out; TUI-level alerts only (§6, §7.4, §13.2, §15). *Narrowed 2026-08-28 (task 046, issue #90): "TUI-level alerts only" decided how one agent question is normalized, surfaced and answered **inside a client** — it did not decide that the daemon may never signal outward, and it never spoke to `blocked` or `awaiting_gate` at all. The daemon-side `notify:` hook (§12.3) signals on any §6 state and leaves the TUI bell exactly as it was.* *Amended 2026-11-20 (task 165, issue #1019): the TUI bell now rings only while the terminal reports itself unfocused, for tasks and chats alike; a terminal that never reports focus keeps the task bell as before (§15).* |
+| 22 | Agent input requests | Structured requests only (`question`/`permission`); new `awaiting_input` state that keeps its slot; step clock pauses, bounded by `input_timeout` (default 24h; *unlimited since 2026-12-13, task 177*); normalized schema + raw passthrough; `POST /v1/tasks/{id}/answer`; per-adapter capability (claude yes, codex no); `on_input: wait\|deny` opt-out; TUI-level alerts only (§6, §7.4, §13.2, §15). *Narrowed 2026-08-28 (task 046, issue #90): "TUI-level alerts only" decided how one agent question is normalized, surfaced and answered **inside a client** — it did not decide that the daemon may never signal outward, and it never spoke to `blocked` or `awaiting_gate` at all. The daemon-side `notify:` hook (§12.3) signals on any §6 state and leaves the TUI bell exactly as it was.* *Amended 2026-11-20 (task 165, issue #1019): the TUI bell now rings only while the terminal reports itself unfocused, for tasks and chats alike; a terminal that never reports focus keeps the task bell as before (§15).* |
 
 | 23 | Parallel steps | `type: parallel` runs sub-steps concurrently in the task's one worktree: one step, one index, one slot, no branch and no merge. `manual`, nested groups and `on_input: require` are refused inside one; `max_parallel` (default 4) is a second concurrency dimension the §11 caps do not govern (§7.5, task 014) |
 | 24 | Workflow fan-out | `type: fan_out` makes each lane a real child task with its own worktree and branch, merged back `--no-ff` in declared order at the end of the same step. The parent parks in `awaiting_children` holding no slot, so no depth deadlocks; a conflict blocks by default, a lane that did not finish blocks the join, and the tree's bounds are checked at creation (§7.6, task 014) |
@@ -237,7 +237,7 @@ DB; the daemon maintains a registry of parsed workflows from three scopes:
     published skill is the only copy of that guidance. The step runs under
     `on_input: wait`: it may stop and ask a design question the repository
     cannot answer, at the §7.4 cost of holding its slot while parked and
-    failing on `input_timeout` if nobody replies. Its optional boolean task field `global` picks the
+    failing on `input_timeout`, where one is set, if nobody replies. Its optional boolean task field `global` picks the
     destination registry: `true` writes `{config_dir}/workflows`, and `false` or
     unset writes `{repo}/.vincent/workflows` for the task's own project. Both are
     the live registry directory rather than the task's worktree — the registry
@@ -2964,9 +2964,10 @@ stdout/stderr are captured to the step transcript.
   itself. For `command` steps the command simply re-runs.
 - When retries are exhausted the task enters `blocked` and emits a `task.blocked`
   event. Nothing further happens until a human acts (§6).
-- **Timeouts:** per-step `timeout` (defaults: agent 60 m, command 15 m, check 15 m;
-  all configurable). A timed-out process is killed and the attempt counts as a failure
-  subject to the retry policy.
+- **Timeouts:** per-step `timeout` (default: none; `defaults:` in §12.3 sets one for
+  agent steps and one for commands and checks). A timed-out process is killed and the
+  attempt counts as a failure subject to the retry policy. *Amended 2026-12-13
+  (task 177): the defaults were agent 60 m, command 15 m, check 15 m.*
 - **Interruption** (daemon crash/stop while a step runs) is *not* a failure: the
   attempt is marked `interrupted`, does **not** consume a retry, and the step is
   automatically re-run when the daemon restarts (§12.4).
@@ -3218,7 +3219,8 @@ Behavior with `on_input: wait` (the default):
    for the transition carries the request kind and a one-line summary in its
    payload (§13.3) — this is the alert clients key off.
 2. The step `timeout` clock **pauses** — it measures agent work, not human
-   latency. A separate `input_timeout` (global default 24h, §12.3; overridable in
+   latency. A separate `input_timeout` (§12.3, unlimited by default — *amended
+   2026-12-13, task 177*; overridable in
    workflow `defaults` and per step) bounds each wait, measured **per request** —
    a new request starts a fresh window: on expiry the process is
    killed and the attempt fails with reason `input_timeout` (normal retry/blocked
@@ -5784,6 +5786,9 @@ resumed run as on a fresh one.
   *Amended 2026-12-12 (task 176).* A chat turn's window is
   `chat.background_wait`, unlimited by default, and it counts against
   `chat.agent_timeout`. `defaults.background_wait` is a task step's.
+  *Amended 2026-12-13 (task 177).* That one is unlimited by default too, so
+  background work an agent leaves running holds the step until it ends or a
+  human cancels the task.
 - **No non-interactive quota surface** (*added 2026-08-24, task 026*). Against
   claude 2.1.241 the subcommands are `agents auth auto-mode doctor gateway
   import install mcp plugin project setup-token ultrareview update` — there is
@@ -9533,10 +9538,10 @@ listen: 127.0.0.1:0          # 0 = ephemeral port, published via daemon.json; ma
 max_parallel_tasks: 3        # global cap
 max_parallel_chats: 3        # chats holding a live agent process (§11, §5.5); over it a send is 409, never queued
 defaults:
-  agent_timeout: 60m
-  command_timeout: 15m
-  input_timeout: 24h           # max wait in awaiting_input (§7.4)
-  background_wait: 30m         # keep a run open for background work the agent left running (§9.2); 0 = end at the first result
+  agent_timeout: unlimited     # "unlimited" or a duration, here and below (task 177)
+  command_timeout: unlimited   # command steps and checks
+  input_timeout: unlimited     # max wait in awaiting_input (§7.4)
+  background_wait: unlimited   # keep a run open for background work the agent left running (§9.2); 0 = end at the first result
 chat:                          # a chat's own limits (§11, task 176); defaults: bounds tasks only
   agent_timeout: unlimited     # one turn; "unlimited" or a duration, here and below
   input_timeout: unlimited     # max wait in awaiting_input
@@ -9639,6 +9644,12 @@ value is the word `unlimited`, the default of all four, or a duration.
 `background_wait` may be zero; the others must be positive, so no limit has one
 spelling. Two of the four shared keys named in the next paragraph,
 `defaults.agent_timeout` and `defaults.input_timeout`, no longer reach chats.
+
+*Amended 2026-12-13 (task 177).* The four `defaults:` keys take the same values
+and have the same default, `unlimited`; they were 60m, 15m, 24h and 30m. A
+workflow's own `timeout`, `check_timeout` and `input_timeout` override them and
+take a duration only. The generated `config.yaml` writes the keys out, so an
+installation that already has one keeps its limits until it is edited.
 
 *Amended 2026-08-31 (task 067, issue #269).* Four of these keys reach **chats**
 (§5.5) as well as tasks, and none of them gains a chat-specific twin:
@@ -10390,8 +10401,8 @@ It exists because §2's third goal is a daemon that runs with **zero clients
 attached**, and the one thing it could not do with zero clients attached was say
 it needed a human: the only alert in the tree is the TUI's terminal bell (§15),
 which rings on a transition into `awaiting_input` and only while a board is
-open. A task could sit in `awaiting_input` for the whole 24-hour `input_timeout`
-(§7.4), fail on expiry, and the first anyone knew was the next time they opened
+open. A task could sit in `awaiting_input` for the whole `input_timeout`
+(§7.4; 24 hours then, no limit by default since task 177), fail on expiry, and the first anyone knew was the next time they opened
 the board. `blocked` and `awaiting_gate` had no alert at all.
 
 *The selector is target **states**, not event types.* `on` lists §6 state names,
@@ -13408,6 +13419,8 @@ GET    /v1/tasks/{id}/steps             all StepRuns (every attempt)
                                         `input_truncated`, `agent_source`, `model_source`,
                                         `effort_source`, `permission_mode`, `timeout_ms`,
                                         `check_timeout_ms`, `shell`, `work_dir` (§5.4, §14).
+                                        A timeout of `-1` is an attempt that ran with no
+                                        limit (2026-12-13, task 177); `0` is not recorded.
                                         The rendered fields are the **full recorded bytes**,
                                         deliberately unlike `prompt_override`/`run_override`,
                                         which this DTO reports as booleans: those flag a
@@ -14991,8 +15004,8 @@ CREATE TABLE step_runs (
   model_source        TEXT,
   effort_source       TEXT,
   permission_mode     TEXT,                   -- full-auto | restricted (§16)
-  timeout_ms          INTEGER NOT NULL DEFAULT 0, -- 0 = not recorded
-  check_timeout_ms    INTEGER NOT NULL DEFAULT 0, -- 0 = not recorded
+  timeout_ms          INTEGER NOT NULL DEFAULT 0, -- 0 = not recorded; -1 = no limit (task 177)
+  check_timeout_ms    INTEGER NOT NULL DEFAULT 0, -- likewise
   shell               TEXT,                   -- the shell a command step resolved to (§8.3)
   work_dir            TEXT,                   -- the directory the process ran in
   head_start          TEXT,                   -- worktree HEAD at the attempt's start; NULL = not recorded (0068)

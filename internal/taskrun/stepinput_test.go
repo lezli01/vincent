@@ -96,8 +96,8 @@ steps:
 	if runs[1].PermissionMode != "full-auto" {
 		t.Errorf("permission_mode = %q, want full-auto (§16's default)", runs[1].PermissionMode)
 	}
-	if runs[1].TimeoutMS <= 0 {
-		t.Errorf("timeout_ms = %d, want the resolved agent timeout", runs[1].TimeoutMS)
+	if runs[1].TimeoutMS != store.NoTimeoutMS {
+		t.Errorf("timeout_ms = %d, want %d: no limit by default (task 177)", runs[1].TimeoutMS, store.NoTimeoutMS)
 	}
 	if runs[1].WorkDir != done.WorktreePath {
 		t.Errorf("work_dir = %q, want the task worktree %q", runs[1].WorkDir, done.WorktreePath)
@@ -134,7 +134,7 @@ steps:
 	if !strings.Contains(recorded, task.Title) {
 		t.Errorf("running row recorded %q, want the rendered title %q", recorded, task.Title)
 	}
-	if live.WorkDir == "" || live.TimeoutMS <= 0 || live.PermissionMode == "" {
+	if live.WorkDir == "" || live.TimeoutMS == 0 || live.PermissionMode == "" {
 		t.Errorf("running row resolution = work_dir %q, timeout_ms %d, permission_mode %q; want all three recorded",
 			live.WorkDir, live.TimeoutMS, live.PermissionMode)
 	}

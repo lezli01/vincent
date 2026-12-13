@@ -24,7 +24,7 @@ import (
 // fails, bump `metadata.version` and paste the hash the failure prints.
 var publishedTrees = map[string]string{
 	"vincent-triggers":  "5bcacf1dd5ab2a712bb539027b7c1a9637f170bba228cf0271aea65448c1eb50",
-	"vincent-workflows": "36dfe1b70f2aa3756af894cded2cc198704a226fd323eda45aeb937e22eea812",
+	"vincent-workflows": "faa9af50eba7e1872d336f5e6b77e04658066b2f7a229a028835be6e9efb6f09",
 }
 
 func TestPublishedSkillsAreVersioned(t *testing.T) {

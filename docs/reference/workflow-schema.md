@@ -295,10 +295,10 @@ Every key here is also settable per step, where it wins.
 | `effort` | string | adapter default | agent steps (**ignored by cursor**) |
 | `permission_mode` | `full-auto` \| `restricted` | `full-auto` | agent steps; `restricted` also gates which agents may run the step |
 | `on_input` | `wait` \| `deny` \| `require` | `wait` | agent steps; `require` also gates which agents may run the step |
-| `input_timeout` | duration | `24h` (config) | agent steps |
+| `input_timeout` | duration | unlimited (config) | agent steps |
 | `max_retries` | int | `1` | `agent` and `command` steps; a `fan_out` merge takes only its own, and gets one attempt without it |
 | `retry_backoff` | duration | `0s` | steps that own an attempt: `agent`, `command`, `fan_out` |
-| `timeout` | duration | `60m` agent / `15m` command (config) | all steps |
+| `timeout` | duration | unlimited (config) | all steps |
 | `container` | mapping | daemon `container:` | agent steps, command steps and checks — where the task's step processes run |
 
 Durations are Go duration strings: `45m`, `1h30m`, `90s`.
@@ -377,7 +377,7 @@ Runs an agent CLI headlessly in the worktree.
 | `on_input` | string | | `wait` (default), `deny`, or `require`. `wait`/`deny` have no effect on codex, cursor or copilot; `require` refuses them. Inside a `parallel` group `wait` runs as `deny`, and `require` is rejected |
 | `input_timeout` | duration | | Bounds each wait in `awaiting_input`, per request |
 | `check` | string | | Shell command that must exit 0 for the attempt to succeed |
-| `check_timeout` | duration | | Defaults to the daemon's `defaults.command_timeout` (15m) — **not** the step's own `timeout`, and not workflow `defaults.timeout` |
+| `check_timeout` | duration | | Defaults to the daemon's `defaults.command_timeout` (unlimited) — **not** the step's own `timeout`, and not workflow `defaults.timeout` |
 
 ```yaml
   - id: implement
@@ -408,7 +408,7 @@ Runs a shell command in the worktree.
 | `shell` | `sh` \| `pwsh` \| `cmd` | | Pin the shell; default is the platform's |
 | `env` | map | | Extra environment for this step |
 | `check` | string | | Must exit 0 for the attempt to succeed |
-| `check_timeout` | duration | | Defaults to the daemon's `defaults.command_timeout` (15m) |
+| `check_timeout` | duration | | Defaults to the daemon's `defaults.command_timeout` (unlimited) |
 
 ```yaml
   - id: commit

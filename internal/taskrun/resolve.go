@@ -113,6 +113,14 @@ func resolveTimeout(step workflow.Step, defaults workflow.Defaults, cfg config.C
 	return cfg.Defaults.CommandTimeout.Std()
 }
 
+// recordedMS is a resolved timeout as the step_run row carries it.
+func recordedMS(d time.Duration) int64 {
+	if d == config.Unlimited.Std() {
+		return store.NoTimeoutMS
+	}
+	return d.Milliseconds()
+}
+
 // resolveCheckTimeout resolves the timeout of a step's check command, which
 // defaults to the daemon's command timeout rather than the step's own.
 func resolveCheckTimeout(step workflow.Step, cfg config.Config) time.Duration {
