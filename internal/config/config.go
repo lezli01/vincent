@@ -1244,7 +1244,7 @@ func (b BoardView) validate() error {
 
 // Chat bounds a chat's turns and shell commands (task 176, §11). Every key is
 // Unlimited by default: a person is at the other end, and can stop what runs.
-// They are separate from Defaults, which bounds unattended task work.
+// They are separate from Defaults, so a limit set on tasks leaves chats alone.
 type Chat struct {
 	// AgentTimeout bounds one turn's work; it pauses in awaiting_input.
 	AgentTimeout Limit `yaml:"agent_timeout"`
@@ -1258,20 +1258,22 @@ type Chat struct {
 }
 
 // Defaults holds fallback step timeouts, applied when a workflow step does
-// not declare its own. They bound tasks only; a chat has Chat.
+// not declare its own. They bound tasks only; a chat has Chat. Every key is
+// Unlimited by default (task 177): a limit is the workflow's to declare, or
+// the operator's to set here.
 type Defaults struct {
-	AgentTimeout   Duration `yaml:"agent_timeout"`
-	CommandTimeout Duration `yaml:"command_timeout"`
+	AgentTimeout   Limit `yaml:"agent_timeout"`
+	CommandTimeout Limit `yaml:"command_timeout"`
 	// InputTimeout bounds each wait in awaiting_input (§7.4); overridable
 	// in workflow defaults and per step.
-	InputTimeout Duration `yaml:"input_timeout"`
+	InputTimeout Limit `yaml:"input_timeout"`
 	// BackgroundWait is how long an agent run stays open after the agent
 	// ends a turn on background work still running, so the work can finish
 	// and wake it (§9.2, task 133). It restarts at each turn the agent ends
 	// and counts against the agent timeout. Zero ends every run at the
 	// agent's first answer, killing the work, which is what vincent did
 	// before the key existed.
-	BackgroundWait Duration `yaml:"background_wait"`
+	BackgroundWait Limit `yaml:"background_wait"`
 }
 
 // Parallel configures `type: parallel` step groups (spec §7, §11 — task 014).
@@ -1392,10 +1394,10 @@ func Default() Config {
 		MaxParallelTasks: 3,
 		MaxParallelChats: 3,
 		Defaults: Defaults{
-			AgentTimeout:   Duration(60 * time.Minute),
-			CommandTimeout: Duration(15 * time.Minute),
-			InputTimeout:   Duration(24 * time.Hour),
-			BackgroundWait: Duration(30 * time.Minute),
+			AgentTimeout:   Unlimited,
+			CommandTimeout: Unlimited,
+			InputTimeout:   Unlimited,
+			BackgroundWait: Unlimited,
 		},
 		Chat: Chat{
 			AgentTimeout:   Unlimited,
@@ -1546,22 +1548,13 @@ func (c Config) validate(lenient bool) error {
 	if c.MaxParallelChats < 1 {
 		return fmt.Errorf("max_parallel_chats must be at least 1, got %d", c.MaxParallelChats)
 	}
-	if c.Defaults.AgentTimeout <= 0 {
-		return fmt.Errorf("defaults.agent_timeout must be positive, got %s", c.Defaults.AgentTimeout)
-	}
-	if c.Defaults.CommandTimeout <= 0 {
-		return fmt.Errorf("defaults.command_timeout must be positive, got %s", c.Defaults.CommandTimeout)
-	}
-	if c.Defaults.InputTimeout <= 0 {
-		return fmt.Errorf("defaults.input_timeout must be positive, got %s", c.Defaults.InputTimeout)
-	}
-	if c.Defaults.BackgroundWait < 0 {
-		return fmt.Errorf("defaults.background_wait must not be negative, got %s", c.Defaults.BackgroundWait)
-	}
 	for _, k := range []struct {
 		key string
 		val Limit
 	}{
+		{"defaults.agent_timeout", c.Defaults.AgentTimeout},
+		{"defaults.command_timeout", c.Defaults.CommandTimeout},
+		{"defaults.input_timeout", c.Defaults.InputTimeout},
 		{"chat.agent_timeout", c.Chat.AgentTimeout},
 		{"chat.input_timeout", c.Chat.InputTimeout},
 		{"chat.shell_timeout", c.Chat.ShellTimeout},
@@ -1569,6 +1562,9 @@ func (c Config) validate(lenient bool) error {
 		if k.val <= 0 {
 			return fmt.Errorf("%s must be positive or \"unlimited\", got %s", k.key, k.val)
 		}
+	}
+	if c.Defaults.BackgroundWait < 0 {
+		return fmt.Errorf("defaults.background_wait must not be negative, got %s", c.Defaults.BackgroundWait)
 	}
 	if c.Chat.BackgroundWait < 0 {
 		return fmt.Errorf("chat.background_wait must not be negative, got %s", c.Chat.BackgroundWait)

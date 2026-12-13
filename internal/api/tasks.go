@@ -426,6 +426,7 @@ type stepRunResponse struct {
 	// They are the row's own values, not a re-resolution: `config.yaml`
 	// hot-reloads (§12.3) and a task's overrides are patchable, so asking now
 	// can name a different level than the one that actually supplied it.
+	// A timeout of store.NoTimeoutMS is an attempt that ran with no limit.
 	AgentSource    *string `json:"agent_source"`
 	ModelSource    *string `json:"model_source"`
 	EffortSource   *string `json:"effort_source"`

@@ -341,7 +341,8 @@ authentication failures still block.
 
 `check` is a post-step shell command, not a step type. Its nonzero exit fails
 the attempt and participates in retries. `check_timeout` defaults to the daemon
-command timeout, independently of the main step timeout.
+command timeout, independently of the main step timeout. Every daemon timeout is
+unlimited unless its operator set one.
 
 ## Template context
 

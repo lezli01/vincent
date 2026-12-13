@@ -454,10 +454,10 @@ step, where the step wins.
 | `effort` | agent steps | the adapter's own default (cursor has none) |
 | `permission_mode` | agent steps | `full-auto` |
 | `on_input` | agent steps | `wait` |
-| `input_timeout` | agent steps | `defaults.input_timeout` in config — 24h |
+| `input_timeout` | agent steps | `defaults.input_timeout` in config — unlimited |
 | `max_retries` | agent and command steps; a fan_out merge takes only its own | `1` — `0` on a fan_out merge |
 | `retry_backoff` | agent, command and fan_out steps | `0s` — an immediate retry ([§8.2](#82-retries)) |
-| `timeout` | all steps | `defaults.agent_timeout` (60m) or `defaults.command_timeout` (15m) in config |
+| `timeout` | all steps | `defaults.agent_timeout` or `defaults.command_timeout` in config — both unlimited |
 | `container` | agent steps, command steps and checks | the daemon's [`container:`](../reference/configuration.md#container) block, merged per field |
 
 Durations are Go duration strings: `90s`, `45m`, `1h30m`. A bare number is a
@@ -1674,10 +1674,9 @@ reason: check command failed (exit 1)
 ```
 
 - `check_timeout:` bounds it, defaulting to the daemon's
-  `defaults.command_timeout` (15m) — **not** to the step's own `timeout` and not
-  to workflow `defaults.timeout`. A long agent step with a short check is the
-  usual shape, so set `check_timeout:` explicitly when the check is the slow
-  half.
+  `defaults.command_timeout`, which is unlimited unless you set it — **not** to
+  the step's own `timeout` and not to workflow `defaults.timeout`. Set
+  `check_timeout:` explicitly on a check that can hang.
 
 ### 7.3 Inverting a check
 
@@ -1782,8 +1781,11 @@ resolver never waits: its attempts belong to the join.
 ### 8.3 Timeouts
 
 `timeout:` bounds **one attempt**, and can be set in `defaults:` or per step.
-Without either it is the daemon's `defaults.agent_timeout` (60m) for agent steps
-and `defaults.command_timeout` (15m) for everything else.
+Without either it is the daemon's `defaults.agent_timeout` for agent steps and
+`defaults.command_timeout` for everything else. Both are
+[unlimited by default](../reference/configuration.md#defaults), so a step that
+hangs runs until you cancel the task. Set a `timeout:` where a hang is likelier
+than slow work.
 
 On a `parallel` group or a `loop`, `timeout:` bounds the whole structure rather
 than one member.
@@ -1793,7 +1795,7 @@ Two related bounds that are *not* the step timeout:
 - **`check_timeout:`** — [§7.2](#72-how-a-check-runs).
 - **`input_timeout:`** — bounds each wait in `awaiting_input`, per request. The
   step's own timeout clock **pauses** while a question is pending: it measures
-  agent work, not human latency.
+  agent work, not human latency. Unset, the wait has no limit.
 
 ### 8.4 When a step runs out of attempts
 

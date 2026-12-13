@@ -138,6 +138,13 @@ func TestRenderStepRunResolution(t *testing.T) {
 		}
 	}
 
+	// No limit is a recorded fact, not a missing one (task 177).
+	unlimited := fullAttempt()
+	unlimited.TimeoutMS = apiclient.NoTimeoutMS
+	if got := renderAttempt(unlimited); !regexp.MustCompile(`(?m)^  timeout +unlimited$`).MatchString(got) {
+		t.Errorf("an attempt with no limit does not say so:\n%s", got)
+	}
+
 	def := apiclient.WorkflowStep{ResolvedFrom: []string{"release", "lint"}}
 	if got := renderStepRun(fullAttempt(), def, nil, time.Now()); !strings.Contains(got, "release -> lint") {
 		t.Errorf("include chain not printed:\n%s", got)

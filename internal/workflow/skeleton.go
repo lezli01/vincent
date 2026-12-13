@@ -41,8 +41,9 @@ defaults:
   # human. 0 means fail fast.
   max_retries: 1
   # Wall-clock budget for one attempt. A step that runs over is failed as a
-  # timeout rather than left running.
-  timeout: 30m
+  # timeout rather than left running. Unset is config.yaml's defaults:, which
+  # have no limit unless you set one.
+  # timeout: 30m
 
 steps:
   - id: implement

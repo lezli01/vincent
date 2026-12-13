@@ -33,6 +33,8 @@ Conventions for this file are in [the tasks README](README.md).
    them. Inheriting from `defaults:` when the file sets it was also rejected:
    the generated file writes those keys out, so no existing installation would
    have changed.
+   *Amended 2026-12-13 by [task 177](177-unlimited-step-timeouts.md): a task step
+   has no limit by default either. The two blocks stay apart.*
 2. **No limit is the word `unlimited`.** `0` already means "end at the first
    answer" on `background_wait`, the opposite. On the other three `0` is
    refused rather than given a second spelling.

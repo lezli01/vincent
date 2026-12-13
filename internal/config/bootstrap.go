@@ -32,7 +32,8 @@ max_parallel_tasks: 3
 #
 # branch_template: "vincent/{{.ID}}-{{.Slug}}"
 
-# Fallback step timeouts, used when a workflow step declares none.
+# Fallback step timeouts, used when a workflow step declares none. Each is
+# "unlimited" or a duration like 60m.
 # input_timeout bounds each wait for an answer to an agent's input request
 # (awaiting_input, §7.4); on expiry the attempt fails under the retry policy.
 # background_wait is how long an agent run stays open after the agent ends a
@@ -41,10 +42,10 @@ max_parallel_tasks: 3
 # it lapses the run ends on the agent's last answer and the work is stopped.
 # 0 ends every run at the agent's first answer.
 defaults:
-  agent_timeout: 60m
-  command_timeout: 15m
-  input_timeout: 24h
-  background_wait: 30m
+  agent_timeout: unlimited
+  command_timeout: unlimited
+  input_timeout: unlimited
+  background_wait: unlimited
 
 # Time limits for chats, apart from the defaults above, which bound tasks only.
 # Each is "unlimited" or a duration like 60m. agent_timeout bounds one turn,

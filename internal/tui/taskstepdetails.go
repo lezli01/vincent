@@ -378,6 +378,9 @@ func stepRecorded(value *string) string {
 }
 
 func stepRecordedMS(ms int64) string {
+	if ms == apiclient.NoTimeoutMS {
+		return "unlimited"
+	}
 	if ms <= 0 {
 		return stepInputNotRecorded
 	}

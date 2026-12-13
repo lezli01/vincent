@@ -54,16 +54,20 @@ max_parallel_tasks: 3
 #
 # branch_template: "vincent/{{.ID}}-{{.Slug}}"
 
-# Fallback step timeouts, used when a workflow step declares none.
-# input_timeout bounds each wait for an answer to an agent's input request.
+# Fallback step timeouts, used when a workflow step declares none. Each is
+# "unlimited" or a duration like 60m.
+# input_timeout bounds each wait for an answer to an agent's input request
 # (awaiting_input, §7.4); on expiry the attempt fails under the retry policy.
-# background_wait is how long an agent run stays open for work the agent left
-# running in the background; 0 ends every run at the agent's first answer.
+# background_wait is how long an agent run stays open after the agent ends a
+# turn on work it left running in the background — a test suite, a CI watch —
+# so the work can finish and wake it. It counts against agent_timeout; when
+# it lapses the run ends on the agent's last answer and the work is stopped.
+# 0 ends every run at the agent's first answer.
 defaults:
-  agent_timeout: 60m
-  command_timeout: 15m
-  input_timeout: 24h
-  background_wait: 30m
+  agent_timeout: unlimited
+  command_timeout: unlimited
+  input_timeout: unlimited
+  background_wait: unlimited
 
 # Time limits for chats, apart from the defaults above, which bound tasks only.
 # Each is "unlimited" or a duration like 60m. agent_timeout bounds one turn,
@@ -561,15 +565,15 @@ does not also revert an unrelated change in the same save.
 
 ```yaml
 defaults:
-  agent_timeout: 60m
-  command_timeout: 15m
-  input_timeout: 24h
-  background_wait: 30m
+  agent_timeout: unlimited
+  command_timeout: unlimited
+  input_timeout: unlimited
+  background_wait: unlimited
 ```
 
-Fallback timeouts used when a workflow step declares none. All are Go duration
-strings (`45m`, `1h30m`, `90s`). The three timeouts must be positive;
-`background_wait` may be `0`.
+Fallback limits used when a workflow step declares none. Each is `unlimited`,
+the default, or a Go duration string (`45m`, `1h30m`, `90s`). The three timeouts
+must be positive or `unlimited`; `background_wait` may be `0`.
 
 | Key | Applies to |
 |---|---|
@@ -582,7 +586,25 @@ A timed-out process is killed and the attempt counts as a failure under the
 normal retry policy. The step clock **pauses** while a task is
 `awaiting_input`: it measures agent work, not human latency.
 
-Workflow `defaults:` and per-step fields override these.
+Workflow `defaults:` and per-step fields override these. They take a duration,
+not `unlimited`.
+
+With no limit, nothing but you ends a step that hangs, a question nobody
+answers, or a background server the agent left running. Until then the task
+keeps its [`max_parallel_tasks`](#max_parallel_tasks) slot. Cancel the task to
+stop it, or set a limit here if you leave tasks running unattended. A step's
+transcript is still capped by [`transcript_max_bytes`](#transcript_max_bytes).
+
+A `config.yaml` written by an earlier version holds the limits that were the
+defaults then (`60m`, `15m`, `24h`, `30m`), and they stay in force until you
+change them:
+
+```sh
+vincent config set defaults.agent_timeout unlimited
+vincent config set defaults.command_timeout unlimited
+vincent config set defaults.input_timeout unlimited
+vincent config set defaults.background_wait unlimited
+```
 
 These bound tasks only. A chat has its own limits, under [`chat`](#chat).
 
@@ -947,7 +969,7 @@ retry is consumed, and a retry that was already due does not happen.
 
 **You will overshoot by up to one attempt.** The check runs after an attempt
 finishes, because that is when an agent reports what it spent; there is no
-running total to watch mid-run. An `agent_timeout` still bounds a single run.
+running total to watch mid-run. An `agent_timeout`, if you set one, still bounds a single run.
 
 **It counts one task.** Every lane of a `fan_out` step is its own task with its
 own budget, so a cap of `$5.00` on a twenty-lane fan-out permits `$100` across

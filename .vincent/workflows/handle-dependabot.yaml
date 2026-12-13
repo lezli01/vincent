@@ -117,7 +117,7 @@ defaults:
   max_retries: 0
   # Nobody is watching. The only human checkpoint is `gate`, and an agent
   # parking the task in `awaiting_input` would add a second one that no one is
-  # waiting at — and hold a concurrency slot until the input timeout expires.
+  # waiting at — and hold a concurrency slot until somebody does.
   on_input: deny
 
 steps:

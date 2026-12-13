@@ -283,6 +283,10 @@ func (o ListTasksOptions) query() string {
 	return "?" + q.Encode()
 }
 
+// NoTimeoutMS is a StepRun's TimeoutMS or CheckTimeoutMS when the attempt ran
+// with no limit. Zero is "not recorded".
+const NoTimeoutMS = -1
+
 // StepRun is one attempt of one step (§5.4) as the detail view reads it.
 type StepRun struct {
 	ID        int64  `json:"id"`
@@ -367,6 +371,7 @@ type StepRun struct {
 	ModelSource    *string `json:"model_source"`
 	EffortSource   *string `json:"effort_source"`
 	PermissionMode *string `json:"permission_mode"`
+	// The two timeouts also read NoTimeoutMS, an attempt with no limit.
 	TimeoutMS      int64   `json:"timeout_ms"`
 	CheckTimeoutMS int64   `json:"check_timeout_ms"`
 	Shell          *string `json:"shell"`

@@ -13,9 +13,9 @@
 // (§2, goal 3), and the one thing it could not do with zero clients attached
 // was say it needed a human. The only alert in the tree is the TUI's terminal
 // bell, which rings on a transition into `awaiting_input` and only while a
-// board is open, so a task could sit in `awaiting_input` for the whole
-// 24-hour `input_timeout`, fail on expiry, and the first anyone knew was the
-// next time they opened the board.
+// board is open, so a task could sit in `awaiting_input`, holding its slot,
+// and the first anyone knew was the next time they opened the board. Since
+// task 177 no `input_timeout` ends that wait unless one is set.
 //
 // It introduces **no new event type** (§13.3). The task selector reads the
 // `to` field of `task.state_changed`, which is what the TUI bell already does,

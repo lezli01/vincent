@@ -159,23 +159,23 @@ func configKeys() []configKey {
 				return apiclient.ConfigPatch{BranchTemplate: &s}, nil
 			},
 		},
-		durationKey("defaults.agent_timeout", "agent timeout", "fallback timeout for an agent step",
+		durationKey("defaults.agent_timeout", "agent timeout", "fallback timeout for an agent step; unlimited is no limit",
 			func(c apiclient.Config) string { return c.Defaults.AgentTimeout },
 			func(s string) apiclient.ConfigPatch {
 				return apiclient.ConfigPatch{Defaults: &apiclient.ConfigDefaultsPatch{AgentTimeout: &s}}
 			}),
-		durationKey("defaults.command_timeout", "command timeout", "fallback timeout for a command step",
+		durationKey("defaults.command_timeout", "command timeout", "fallback timeout for a command step; unlimited is no limit",
 			func(c apiclient.Config) string { return c.Defaults.CommandTimeout },
 			func(s string) apiclient.ConfigPatch {
 				return apiclient.ConfigPatch{Defaults: &apiclient.ConfigDefaultsPatch{CommandTimeout: &s}}
 			}),
-		durationKey("defaults.input_timeout", "input timeout", "how long a step waits for an answer",
+		durationKey("defaults.input_timeout", "input timeout", "how long a step waits for an answer; unlimited is no limit",
 			func(c apiclient.Config) string { return c.Defaults.InputTimeout },
 			func(s string) apiclient.ConfigPatch {
 				return apiclient.ConfigPatch{Defaults: &apiclient.ConfigDefaultsPatch{InputTimeout: &s}}
 			}),
 		durationKey("defaults.background_wait", "background wait",
-			"how long a run stays open for background work the agent left running; 0 ends it at the first answer",
+			"how long a run stays open for background work the agent left running; 0 ends it at the first answer; unlimited is no limit",
 			func(c apiclient.Config) string { return c.Defaults.BackgroundWait },
 			func(s string) apiclient.ConfigPatch {
 				return apiclient.ConfigPatch{Defaults: &apiclient.ConfigDefaultsPatch{BackgroundWait: &s}}

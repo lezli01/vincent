@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lezli01/vincent/internal/agent"
+	"github.com/lezli01/vincent/internal/config"
 	"github.com/lezli01/vincent/internal/container"
 	"github.com/lezli01/vincent/internal/procx"
 	"github.com/lezli01/vincent/internal/store"
@@ -46,7 +47,7 @@ func (r *Runner) runAgentStep(
 	r.recordInput(env, run, store.StepRunInput{
 		Prompt:         &prompt,
 		PermissionMode: string(permission),
-		TimeoutMS:      timeout.Milliseconds(),
+		TimeoutMS:      recordedMS(timeout),
 		WorkDir:        env.task.WorktreePath,
 	})
 
@@ -167,7 +168,7 @@ func (r *Runner) runAgentStep(
 			"on_input":        string(onInput),
 			"workdir":         env.task.WorktreePath,
 			"argv":            redactMCPToken(handle.Argv(), mcpSrv),
-			"timeout":         timeout.String(),
+			"timeout":         config.Limit(timeout).String(),
 			"attempt":         run.Attempt,
 		})
 	}
@@ -467,7 +468,7 @@ func (r *Runner) runCommandStep(
 	// platform-resolved (§8.3) and not known yet.
 	r.recordInput(env, run, store.StepRunInput{
 		Run:       &script,
-		TimeoutMS: timeout.Milliseconds(),
+		TimeoutMS: recordedMS(timeout),
 		WorkDir:   env.task.WorktreePath,
 	})
 	return r.runShellCommand(ctx, env, run, tr, shellCommand{
@@ -495,7 +496,7 @@ func (r *Runner) runCheck(
 	// attempt — which is what RecordStepRunInput being additive is for.
 	r.recordInput(env, run, store.StepRunInput{
 		Check:          &script,
-		CheckTimeoutMS: checkTimeout.Milliseconds(),
+		CheckTimeoutMS: recordedMS(checkTimeout),
 	})
 	checkOutcome := r.runShellCommand(ctx, env, run, tr, shellCommand{
 		phase:    "check",
@@ -595,7 +596,7 @@ func (r *Runner) runShellCommand(
 		// was, and just as often the answer.
 		tr.Note("debug", map[string]any{
 			"phase": sc.phase, "shell": sh.Name, "shell_path": sh.Path,
-			"argv": argv, "cwd": sc.workDir, "timeout": sc.timeout.String(),
+			"argv": argv, "cwd": sc.workDir, "timeout": config.Limit(sc.timeout).String(),
 		})
 	}
 
