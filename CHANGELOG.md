@@ -9,6 +9,26 @@ Release Please creates release entries from Conventional Commit history. Its
 release pull request is the review point for replacing the mechanical commit
 list with the user-facing context a commit subject cannot carry.
 
+## [0.16.0](https://github.com/lezli01/vincent/compare/v0.15.0...v0.16.0) (2026-12-13)
+
+
+### ⚠ BREAKING CHANGES
+
+* **issues:** unsent issue writes are dropped by migration 0075; the Jira binding's `mapping` and `--jira-mapping` are accepted, ignored and warned about for one release; the `issue.close` and `issue.comment` grants are retired and grant nothing. A close on the tracker no longer closes or auto-archives anything here.
+
+### Features
+
+* **agent:** report running commands and control one task of a run ([cd12fa3](https://github.com/lezli01/vincent/commit/cd12fa37aab05173a588e2b1cfe1d3dc8ece2156))
+* **api:** serve what a chat's live turn is running ([d41e263](https://github.com/lezli01/vincent/commit/d41e263b718236157cfe0665c63b6265e20d5f8a))
+* **config:** add tui.option_shortcuts ([5fe1794](https://github.com/lezli01/vincent/commit/5fe1794ffa568771d3dc49075739c632c0a20343))
+* **issues:** let imported issues live their own lifecycle ([350e70f](https://github.com/lezli01/vincent/commit/350e70ffc8e33a721826b4acec4af2d1dca212ab))
+* remove the time limits on chats by default ([89ddd22](https://github.com/lezli01/vincent/commit/89ddd22e5ad67d1786934380a3a5986b63a230c6))
+* remove the time limits on workflow steps by default ([ed1fbaa](https://github.com/lezli01/vincent/commit/ed1fbaa5250c0faf4029c9835fb5676318905a35))
+* **tui:** hide the done column on the issues board by default ([4c13df0](https://github.com/lezli01/vincent/commit/4c13df0ed6267df9cedd667d8d981d6e418f68ff))
+* **tui:** make Option shortcuts work on a Mac without terminal setup ([e3f064f](https://github.com/lezli01/vincent/commit/e3f064f3dddf1bf47def090c94c3734a63785861))
+* **tui:** select and copy text and code inside the chat and task output ([df96ad7](https://github.com/lezli01/vincent/commit/df96ad723382662d07f6f1c629c817a2b50cd6df))
+* **tui:** show a chat's running subagents and commands ([a80da7b](https://github.com/lezli01/vincent/commit/a80da7b5486e3aec41331d4e5e6d8502d1f9004a))
+
 ## [0.15.0](https://github.com/lezli01/vincent/compare/v0.14.0...v0.15.0) (2026-12-02)
 
 ### Added
