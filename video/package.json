@@ -12,7 +12,7 @@
     "thumb:014": "node scripts/copy-shots.mjs && remotion still Release014Thumbnail out/vincent-0.14.0-thumbnail.png"
   },
   "dependencies": {
-    "@remotion/cli": "^4.0.545",
+    "@remotion/cli": "^4.0.549",
     "@remotion/google-fonts": "^4.0.545",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
