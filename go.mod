@@ -2,7 +2,7 @@ module github.com/lezli01/vincent
 
 go 1.26.0
 
-toolchain go1.26.11
+toolchain go1.26.12
 
 require (
 	charm.land/bubbles/v2 v2.2.2
