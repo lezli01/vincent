@@ -438,8 +438,8 @@ steps:
 	if runs[0].StepType != "manual" || runs[0].State != store.StepRunning {
 		t.Errorf("gate row = %+v, want a running manual row", runs[0])
 	}
-	if !strings.Contains(runs[0].ResultSummary, "Inspect task") {
-		t.Errorf("gate instructions = %q, want the rendered text", runs[0].ResultSummary)
+	if want := fmt.Sprintf("Inspect task %d before publishing.", task.ID); runs[0].ResultSummary != want {
+		t.Errorf("gate instructions = %q, want %q", runs[0].ResultSummary, want)
 	}
 	if !hasEvent(h.eventTypes(t, task.ID), eventGateWaiting) {
 		t.Error("no gate.waiting event")

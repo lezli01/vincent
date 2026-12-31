@@ -509,12 +509,9 @@ func (t *taskView) attentionFacts() []taskDetailFact {
 	if req, pending, err := task.PendingRequest(); err == nil && pending {
 		facts = append(facts, taskDetailFact{"question", pendingText(req)})
 	}
-	if task.State == stateAwaitingGate && ok {
-		for _, step := range task.WorkflowSteps {
-			if step.Index == run.StepIndex && step.Instructions != "" {
-				facts = append(facts, taskDetailFact{"gate", strings.TrimSpace(step.Instructions)})
-				break
-			}
+	if task.State == stateAwaitingGate {
+		if text := gateInstructions(task); text != "" {
+			facts = append(facts, taskDetailFact{"gate", text})
 		}
 	}
 	return facts

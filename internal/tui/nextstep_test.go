@@ -22,7 +22,7 @@ func waitingTask(state string) apiclient.TaskDetail {
 			{Index: 0, ID: "review", Type: "manual", Instructions: "Check the release notes by hand."},
 			{Index: 1, ID: "ship", Type: "command"},
 		},
-		Steps: []apiclient.StepRun{{ID: 1, StepIndex: 0, StepID: "review", StepType: "manual", Attempt: 1, State: "running"}},
+		Steps: []apiclient.StepRun{{ID: 1, StepIndex: 0, StepID: "review", StepType: "manual", Attempt: 1, State: "running", ResultSummary: "Check the release notes by hand."}},
 	}
 }
 
@@ -36,6 +36,68 @@ func TestPinnedCardForAGate(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("gate card misses %q:\n%s", want, got)
 		}
+	}
+}
+
+// #1216: approval views show the daemon's recorded render, not the template.
+func TestGateApprovalViewsShowRenderedInstructions(t *testing.T) {
+	const raw = "Review task #{{.Task.ID}} on branch {{.Task.BranchName}}."
+	const rendered = "Review task #4 on branch vincent/4-review."
+	task := waitingTask(stateAwaitingGate)
+	task.WorkflowSteps[0].Instructions = raw
+	task.Steps[0].ResultSummary = rendered
+	// The latest live manual attempt, rather than an earlier attempt or some
+	// unrelated step's result summary, is the one being approved.
+	task.Steps[0].ID = 3
+	task.Steps = append(task.Steps, apiclient.StepRun{
+		ID: 2, StepIndex: 0, StepType: "manual", State: "failed", ResultSummary: "stale instructions",
+	})
+	v := cardView(t, task)
+	overview := ansi.Strip(v.render(120, 50))
+	v.tab = taskTabSteps
+	pinned := ansi.Strip(strings.Join(v.taskFailureCard(120), "\n"))
+	for name, got := range map[string]string{"overview": overview, "workspace": pinned} {
+		if !strings.Contains(got, rendered) || strings.Contains(got, "{{.Task.ID}}") || strings.Contains(got, "stale instructions") {
+			t.Errorf("%s does not show the live gate render:\n%s", name, got)
+		}
+	}
+	snapshot := ansi.Strip(strings.Join(v.detailLines(120), "\n"))
+	if !strings.Contains(snapshot, raw) {
+		t.Errorf("Task Details lost the workflow template:\n%s", snapshot)
+	}
+}
+
+func TestGateInstructionsUsesOnlyCurrentLiveManualAttempt(t *testing.T) {
+	task := waitingTask(stateAwaitingGate)
+	task.Steps = []apiclient.StepRun{
+		{ID: 5, StepIndex: 0, StepType: "manual", State: "running", ResultSummary: "current"},
+		{ID: 9, StepIndex: 1, StepType: "manual", State: "running", ResultSummary: "another gate"},
+		{ID: 8, StepIndex: 0, StepType: "command", State: "running", ResultSummary: "command output"},
+		{ID: 7, StepIndex: 0, StepType: "manual", State: "failed", ResultSummary: "rejected"},
+		{ID: 4, StepIndex: 0, StepType: "manual", State: "running", ResultSummary: "older"},
+	}
+	if got := gateInstructions(task); got != "current" {
+		t.Errorf("gate instructions = %q, want current", got)
+	}
+	task.Steps[0].ResultSummary = ""
+	if got := gateInstructions(task); got != "" {
+		t.Errorf("empty render was replaced by %q", got)
+	}
+	task.Steps = task.Steps[1:4]
+	if got := gateInstructions(task); got != "" {
+		t.Errorf("missing live gate used unrelated text: %q", got)
+	}
+}
+
+func TestGateInstructionsSanitizeRenderedText(t *testing.T) {
+	task := waitingTask(stateAwaitingGate)
+	task.Steps[0].ResultSummary = "  Review the diff.\a\n\nCheck the log.  "
+	if got, want := gateInstructions(task), "Review the diff.\n\nCheck the log."; got != want {
+		t.Errorf("gate instructions = %q, want %q", got, want)
+	}
+	v := cardView(t, task)
+	if overview := v.render(120, 50); strings.ContainsRune(overview, '\a') {
+		t.Error("the Overview emits the rendered instruction's terminal control")
 	}
 }
 

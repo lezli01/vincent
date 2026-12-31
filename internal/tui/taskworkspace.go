@@ -198,6 +198,20 @@ func (t *taskView) taskFailureCard(w int) []string {
 	return drawBox(styleBad.Bold(true).Render(title), "", body, w, len(body)+2, edgesThick, styleBad)
 }
 
+// gateInstructions reads the daemon's render recorded on entry to the gate
+// (§6). The workflow snapshot holds the unevaluated template (§15), which is
+// not the approval text. Select the current live manual attempt, not an old
+// rejected gate or another running step. An empty render is valid.
+func gateInstructions(task apiclient.TaskDetail) string {
+	var gate apiclient.StepRun
+	for _, run := range task.Steps {
+		if run.StepIndex == task.CurrentStep && run.StepType == "manual" && run.Live() && run.ID > gate.ID {
+			gate = run
+		}
+	}
+	return strings.TrimSpace(sanitizeText(gate.ResultSummary))
+}
+
 // taskWaitingCard is the pinned card of a task waiting on a human (#1068):
 // the gate's instructions or the question, and the keys that answer it, so
 // a wide workspace opening on Output does not show a quiet feed.
@@ -207,9 +221,7 @@ func (t *taskView) taskWaitingCard(w int) []string {
 	var text, title string
 	if d.task.State == stateAwaitingGate {
 		title = attentionBadge + " Waiting at a gate for your approval"
-		if step, ok := d.task.Step(d.task.CurrentStep); ok {
-			text = strings.TrimSpace(step.Instructions)
-		}
+		text = gateInstructions(d.task)
 	} else {
 		title = attentionBadge + " A question is waiting for you"
 		if req, pending, err := d.task.PendingRequest(); err == nil && pending {
