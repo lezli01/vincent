@@ -200,12 +200,18 @@ func (t *taskView) taskFailureCard(w int) []string {
 
 // gateInstructions reads the daemon's render recorded on entry to the gate
 // (§6). The workflow snapshot holds the unevaluated template (§15), which is
-// not the approval text. Select the current live manual attempt, not an old
-// rejected gate or another running step. An empty render is valid.
+// not the approval text. The gate is the newest manual attempt nobody has
+// decided on, and an empty render is valid.
+//
+// Two things it deliberately does not ask. Not whether the row is live: a
+// daemon restart finalizes it as `interrupted` and leaves the task at the
+// gate (§12.4). Not whether it sits at current_step: a follow-up's rows go
+// past the snapshot's end (task 027 decision 2).
 func gateInstructions(task apiclient.TaskDetail) string {
 	var gate apiclient.StepRun
 	for _, run := range task.Steps {
-		if run.StepIndex == task.CurrentStep && run.StepType == "manual" && run.Live() && run.ID > gate.ID {
+		undecided := run.State == "running" || run.State == "interrupted"
+		if run.StepType == "manual" && undecided && run.ID > gate.ID {
 			gate = run
 		}
 	}

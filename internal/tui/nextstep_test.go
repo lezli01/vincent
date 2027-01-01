@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 
@@ -46,8 +47,8 @@ func TestGateApprovalViewsShowRenderedInstructions(t *testing.T) {
 	task := waitingTask(stateAwaitingGate)
 	task.WorkflowSteps[0].Instructions = raw
 	task.Steps[0].ResultSummary = rendered
-	// The latest live manual attempt, rather than an earlier attempt or some
-	// unrelated step's result summary, is the one being approved.
+	// The newest manual attempt, rather than an earlier one, is the one being
+	// approved.
 	task.Steps[0].ID = 3
 	task.Steps = append(task.Steps, apiclient.StepRun{
 		ID: 2, StepIndex: 0, StepType: "manual", State: "failed", ResultSummary: "stale instructions",
@@ -67,25 +68,70 @@ func TestGateApprovalViewsShowRenderedInstructions(t *testing.T) {
 	}
 }
 
-func TestGateInstructionsUsesOnlyCurrentLiveManualAttempt(t *testing.T) {
+// The gate being approved is the newest manual attempt nobody has decided on.
+func TestGateInstructionsUsesTheUndecidedManualAttempt(t *testing.T) {
+	finished := time.Now()
+	for _, tc := range []struct {
+		name string
+		runs []apiclient.StepRun
+		want string
+	}{
+		{"waiting", []apiclient.StepRun{
+			{ID: 5, StepType: "manual", State: "running", ResultSummary: "current"},
+			{ID: 4, StepType: "manual", State: "rejected", ResultSummary: "rejected"},
+			{ID: 3, StepType: "command", State: "succeeded", ResultSummary: "command output"},
+		}, "current"},
+		// A daemon restart finalizes the waiting gate's row and leaves the
+		// task at the gate (§12.4).
+		{"after a daemon restart", []apiclient.StepRun{
+			{ID: 4, StepType: "manual", State: "rejected", ResultSummary: "rejected"},
+			{ID: 5, StepType: "manual", State: "interrupted", FinishedAt: &finished, ResultSummary: "current"},
+		}, "current"},
+		// An earlier gate approved after a restart keeps its `interrupted`
+		// row, so the newest one has to win.
+		{"a later gate", []apiclient.StepRun{
+			{ID: 4, StepType: "manual", State: "interrupted", FinishedAt: &finished, ResultSummary: "older gate"},
+			{ID: 9, StepIndex: 1, StepType: "manual", State: "running", ResultSummary: "current"},
+		}, "current"},
+		// A follow-up's rows sit past the snapshot's end, not at
+		// current_step (task 027 decision 2).
+		{"a second follow-up round", []apiclient.StepRun{
+			{ID: 4, StepIndex: 2, StepType: "manual", State: "approved", ResultSummary: "round one"},
+			{ID: 6, StepIndex: 3, StepType: "manual", State: "running", ResultSummary: "current"},
+		}, "current"},
+		{"an empty render", []apiclient.StepRun{
+			{ID: 4, StepType: "manual", State: "rejected", ResultSummary: "rejected"},
+			{ID: 5, StepType: "manual", State: "running"},
+		}, ""},
+		{"no gate row", []apiclient.StepRun{
+			{ID: 4, StepType: "manual", State: "approved", ResultSummary: "approved"},
+			{ID: 8, StepType: "command", State: "running", ResultSummary: "command output"},
+		}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			task := waitingTask(stateAwaitingGate)
+			task.Steps = tc.runs
+			if got := gateInstructions(task); got != tc.want {
+				t.Errorf("gate instructions = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// A restarted daemon leaves the task at its gate with the row finalized, and
+// both approval views must still say what is being approved.
+func TestGateApprovalViewsSurviveADaemonRestart(t *testing.T) {
 	task := waitingTask(stateAwaitingGate)
-	task.Steps = []apiclient.StepRun{
-		{ID: 5, StepIndex: 0, StepType: "manual", State: "running", ResultSummary: "current"},
-		{ID: 9, StepIndex: 1, StepType: "manual", State: "running", ResultSummary: "another gate"},
-		{ID: 8, StepIndex: 0, StepType: "command", State: "running", ResultSummary: "command output"},
-		{ID: 7, StepIndex: 0, StepType: "manual", State: "failed", ResultSummary: "rejected"},
-		{ID: 4, StepIndex: 0, StepType: "manual", State: "running", ResultSummary: "older"},
-	}
-	if got := gateInstructions(task); got != "current" {
-		t.Errorf("gate instructions = %q, want current", got)
-	}
-	task.Steps[0].ResultSummary = ""
-	if got := gateInstructions(task); got != "" {
-		t.Errorf("empty render was replaced by %q", got)
-	}
-	task.Steps = task.Steps[1:4]
-	if got := gateInstructions(task); got != "" {
-		t.Errorf("missing live gate used unrelated text: %q", got)
+	finished := time.Now()
+	task.Steps[0].State, task.Steps[0].FinishedAt = "interrupted", &finished
+	v := cardView(t, task)
+	overview := ansi.Strip(v.render(120, 50))
+	v.tab = taskTabSteps
+	pinned := ansi.Strip(strings.Join(v.taskFailureCard(120), "\n"))
+	for name, got := range map[string]string{"overview": overview, "workspace": pinned} {
+		if !strings.Contains(got, "Check the release notes by hand.") {
+			t.Errorf("%s lost the gate's instructions:\n%s", name, got)
+		}
 	}
 }
 

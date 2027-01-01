@@ -357,6 +357,42 @@ func TestRecoverInterruptsAwaitingInputTogetherWithItsRun(t *testing.T) {
 	}
 }
 
+// A gate outlives the daemon: recovery finalizes the manual row its actor
+// left open and moves the task nowhere (§12.4). The row keeps the rendered
+// instructions, which is the only copy a client has to show for the gate that
+// is still waiting (#1216).
+func TestRecoverKeepsTheWaitingGatesInstructions(t *testing.T) {
+	st, projectID := recoverStore(t)
+	ctx := context.Background()
+	task := recoverTask(t, st, projectID, store.TaskAwaitingGate)
+	run := &store.StepRun{
+		TaskID: task.ID, StepIndex: 0, StepID: "review", StepType: workflow.StepManual,
+		Attempt: 1, State: store.StepRunning, ResultSummary: "Review task 4.",
+	}
+	if err := st.CreateStepRun(ctx, run); err != nil {
+		t.Fatalf("CreateStepRun: %v", err)
+	}
+
+	if _, err := Recover(ctx, st, discardLog()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+
+	tk, err := st.GetTask(ctx, task.ID)
+	if err != nil {
+		t.Fatalf("GetTask: %v", err)
+	}
+	if tk.State != store.TaskAwaitingGate {
+		t.Errorf("task = %s, want awaiting_gate", tk.State)
+	}
+	got, err := st.GetStepRun(ctx, run.ID)
+	if err != nil {
+		t.Fatalf("GetStepRun: %v", err)
+	}
+	if got.State != store.StepInterrupted || got.ResultSummary != run.ResultSummary {
+		t.Errorf("gate row = %s %q, want interrupted with its instructions kept", got.State, got.ResultSummary)
+	}
+}
+
 // A fan-out lane is a task like any other and is recovered like one — the
 // filter default that hides lanes from the board must not hide them here
 // (task 014, §7.6). The parent is left alone: `awaiting_children` re-queues
