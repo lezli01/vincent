@@ -9,6 +9,14 @@ Release Please creates release entries from Conventional Commit history. Its
 release pull request is the review point for replacing the mechanical commit
 list with the user-facing context a commit subject cannot carry.
 
+## [Unreleased]
+
+### Fixed
+
+- Show the rendered instructions of the waiting manual gate in the task
+  Overview and pinned workspace card, rather than the workflow template
+  ([#1216](https://github.com/lezli01/vincent/issues/1216)).
+
 ## [0.15.0](https://github.com/lezli01/vincent/compare/v0.14.0...v0.15.0) (2026-12-02)
 
 ### Added
